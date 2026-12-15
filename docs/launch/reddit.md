@@ -18,7 +18,7 @@ So I built **repoxray** (`npx repoxray`) with one strict constraint: **zero runt
 - **Iterative Tarjan SCC + Cycle Delta:** Canonical strongly connected components (safe on deep graphs without call-stack overflow) plus `--blast-radius` diffing against `--base` to catch newly introduced cycles (`+N added / -M resolved`).
 - **Structural × Git Evolution Fusion:** Combines transitive reverse-BFS blast radius with Git churn, recency decay, co-change coupling, and bus-factor warnings (`commits >= 3 && topAuthorShare >= 0.8`) into a deterministic `0–100` score.
 - **Camo-safe Adaptive README SVG:** Generates a condensation-DAG SVG card using CSS `@media (prefers-color-scheme: dark)` inside `<style>` with zero `<script>` and zero presentation `fill`/`stroke` attributes, so it switches seamlessly between GitHub Light and Dark themes.
-- **Zero-install Browser Explorer:** https://embraintech.github.io/repoxray/ — `tsc` compiles the exact same `src/core/` folder to native browser ESM (`"types": []` in `tsconfig.browser.json`). Paste any public GitHub URL and it fetches the recursive tree in 1 API call + downloads sources from `raw.githubusercontent.com` to bypass the 60 req/hr REST API limit.
+- **Zero-install Browser Explorer:** https://embraintech.github.io/repoxray/ — `tsc` compiles the exact same `src/core/` folder to native browser ESM (`"types": []` in `tsconfig.browser.json`). Paste any public GitHub URL and it uses at most 3 metadata/tree/commit API calls + downloads sources from `raw.githubusercontent.com` to bypass the 60 req/hr REST API limit.
 
 ### Try it locally
 ```bash

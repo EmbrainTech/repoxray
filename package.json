@@ -57,7 +57,8 @@
     "build:test": "tsc -p tsconfig.test.json",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.action.json --noEmit && tsc -p tsconfig.browser.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "test": "node --test dist-test/tests/*.test.js",
-    "pii:check": "node scripts/pii_check.mjs"
+    "pii:check": "node scripts/pii_check.mjs",
+    "prepublishOnly": "pnpm run typecheck && pnpm run build && pnpm test && pnpm run pii:check"
   },
   "dependencies": {},
   "devDependencies": {

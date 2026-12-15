@@ -43,6 +43,6 @@ Static fan-in alone doesn't tell you what hurts to touch.
 ## Tweet 5 (Camo SVG + Rate-Limit Trick)
 Two sneaky web engineering details that made this work:
 1. GitHub's Camo proxy strips `<script>`, and inline `fill="..."` overrides CSS media queries—so our SVG uses pure `<style>` classes + `@media (prefers-color-scheme: dark)`.
-2. The browser SPA fetches files from `raw.githubusercontent.com` after 1 tree API call, dodging the 60 req/hr limit.
+2. The browser SPA fetches files from `raw.githubusercontent.com` after ≤3 metadata/tree/commit API calls, dodging the 60 req/hr limit.
 
 MIT licensed. Feedback & PRs welcome!

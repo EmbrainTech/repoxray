@@ -25,7 +25,7 @@ I wanted something small, deterministic, and portable enough to run identically 
    GitHub's `camo.githubusercontent.com` strips `<script>` and `<foreignObject>`, and inline SVG `fill`/`stroke` presentation attributes override CSS `@media (prefers-color-scheme: dark)`. `repoxray` lays out a condensation DAG with pure CSS class styling inside `<style>` so a single embedded SVG adapts cleanly to both GitHub Light and Dark themes.
 
 4. **Bypassing GitHub's 60 req/hr API cap in the browser**  
-   The GitHub Pages explorer compiles the exact same `src/core/` TypeScript files to native browser ESM via `tsc`. Pasting a public GitHub URL uses 1 tree API call (`git/trees/{branch}?recursive=1`) + concurrent `raw.githubusercontent.com` fetches—no backend server and no API key required for public repos. (When an optional PAT is provided for private repos, it switches to `git/blobs/{sha}` instead of sending `Authorization` headers to `raw.githubusercontent.com`.)
+   The GitHub Pages explorer compiles the exact same `src/core/` TypeScript files to native browser ESM via `tsc`. Pasting a public GitHub URL uses at most 3 metadata/tree/commit API calls (`repo`, `git/trees/{branch}?recursive=1`, and optional recent `commits`) + concurrent `raw.githubusercontent.com` fetches—no backend server and no API key required for public repos. (When an optional PAT is provided for private repos, it switches to `git/blobs/{sha}` instead of sending `Authorization` headers to `raw.githubusercontent.com`.)
 
 ### Honest limitations
 
