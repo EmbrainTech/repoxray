@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en" data-theme="system">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>repoxray — Deterministic Multi-Language Architecture X-Ray</title>
+    <meta
+      name="description"
+      content="Zero-AI deterministic static codebase architecture X-ray, cycle detector, Git hotspot analyzer, and interactive blast-radius explorer."
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="app-shell" id="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <svg class="brand-mark" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <rect x="2" y="2" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+            <rect x="15" y="2" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+            <rect x="8.5" y="15" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+            <path d="M9 5.5H15M5.5 9V13.5L10.5 15M18.5 9V13.5L13.5 15" fill="none" stroke="currentColor" stroke-width="1.6" />
+          </svg>
+          <div class="brand-text">
+            <span class="brand-name">repoxray</span>
+            <span class="brand-tag">Zero-AI Static X-Ray</span>
+          </div>
+        </div>
+
+        <form class="repo-form" id="repo-form" autocomplete="off">
+          <input
+            id="repo-input"
+            class="text-input repo-input"
+            type="text"
+            placeholder="owner/repo or https://github.com/owner/repo/tree/branch"
+            aria-label="GitHub repository URL or owner/repo"
+          />
+          <button type="button" class="btn btn-secondary" id="pat-toggle-btn" aria-expanded="false" title="Supply an optional GitHub Personal Access Token for private or large repositories">
+            PAT
+          </button>
+          <button type="submit" class="btn btn-primary" id="analyze-btn">Analyze</button>
+          <button type="button" class="btn btn-secondary" id="demo-btn">Offline Demo</button>
+        </form>
+
+        <div class="header-actions">
+          <label class="btn btn-secondary file-btn" for="upload-json-input" title="Load a local repoxray.json report">
+            Upload JSON
+          </label>
+          <input id="upload-json-input" type="file" accept=".json,application/json" hidden />
+          <button type="button" class="btn btn-secondary" id="export-svg-btn">Export SVG</button>
+          <button type="button" class="btn btn-secondary" id="export-json-btn">Export JSON</button>
+          <select id="theme-select" class="select-input" aria-label="Color theme">
+            <option value="system">Theme: System</option>
+            <option value="light">Theme: Light</option>
+            <option value="dark">Theme: Dark</option>
+          </select>
+        </div>
+      </header>
+
+      <div class="pat-drawer" id="pat-drawer" hidden>
+        <label class="pat-label" for="pat-input">GitHub PAT (in-memory only, uses authenticated blob API):</label>
+        <input
+          id="pat-input"
+          class="text-input pat-input"
+          type="password"
+          placeholder="Optional github_pat_... or ghp_... (kept in memory only)"
+          autocomplete="off"
+        />
+        <button type="button" class="btn btn-secondary" id="pat-clear-btn">Clear</button>
+      </div>
+
+      <section class="status-strip">
+        <div class="status-message" id="status-text" role="status" aria-live="polite">
+          Initializing offline demo...
+        </div>
+        <div class="truncation-note" id="truncated-banner" hidden></div>
+      </section>
+
+      <section class="kpi-strip" aria-label="Repository summary metrics">
+        <div class="kpi-card">
+          <span class="kpi-label">Repository</span>
+          <span class="kpi-value kpi-repo" id="kpi-repo">-</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Files</span>
+          <span class="kpi-value" id="kpi-files">0</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Code Lines</span>
+          <span class="kpi-value" id="kpi-loc">0</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Internal Edges</span>
+          <span class="kpi-value" id="kpi-edges">0</span>
+        </div>
+        <div class="kpi-card" id="kpi-cycles-card">
+          <span class="kpi-label">Cycles (SCC)</span>
+          <span class="kpi-value" id="kpi-cycles">0</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Avg Complexity</span>
+          <span class="kpi-value" id="kpi-complexity">0</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">External Pkgs</span>
+          <span class="kpi-value" id="kpi-external">0</span>
+        </div>
+      </section>
+
+      <section class="controls-bar" aria-label="Graph filters and zoom controls">
+        <div class="filter-group">
+          <input
+            id="search-input"
+            class="text-input search-input"
+            type="search"
+            placeholder="Filter file path, directory, or symbol..."
+            aria-label="Filter graph nodes"
+          />
+          <button type="button" class="btn btn-toggle" id="cycles-only-btn" aria-pressed="false">
+            Cycles Only
+          </button>
+          <button type="button" class="btn btn-toggle is-active" id="hotspots-btn" aria-pressed="true">
+            Hotspot Heatmap
+          </button>
+        </div>
+
+        <div class="lang-filters" id="lang-filters" aria-label="Language filters"></div>
+
+        <div class="zoom-controls">
+          <button type="button" class="btn btn-secondary btn-icon" id="zoom-out-btn" title="Zoom out" aria-label="Zoom out">-</button>
+          <span class="zoom-label" id="zoom-label">100%</span>
+          <button type="button" class="btn btn-secondary btn-icon" id="zoom-in-btn" title="Zoom in" aria-label="Zoom in">+</button>
+          <button type="button" class="btn btn-secondary" id="zoom-fit-btn" title="Fit graph to view">Fit</button>
+        </div>
+      </section>
+
+      <main class="workspace">
+        <div class="canvas-pane" id="canvas-pane">
+          <svg id="graph-svg" class="graph-svg" role="img" aria-label="Interactive repository dependency graph"></svg>
+          <div class="canvas-legend">
+            <span class="legend-item"><i class="dot lang-typescript"></i>TS</span>
+            <span class="legend-item"><i class="dot lang-javascript"></i>JS</span>
+            <span class="legend-item"><i class="dot lang-python"></i>Py</span>
+            <span class="legend-item"><i class="dot lang-rust"></i>Rust</span>
+            <span class="legend-item"><i class="dot lang-go"></i>Go</span>
+            <span class="legend-sep">|</span>
+            <span class="legend-item"><i class="swatch swatch-cycle"></i>Cycle</span>
+            <span class="legend-item"><i class="swatch swatch-hotspot"></i>Hotspot</span>
+            <span class="legend-item"><i class="swatch swatch-blast"></i>Blast Radius</span>
+          </div>
+          <div class="canvas-empty" id="canvas-empty" hidden>
+            No modules match the active filters.
+          </div>
+          <div class="drop-overlay" id="drop-overlay" hidden>
+            Drop <code>repoxray.json</code> here to inspect locally
+          </div>
+        </div>
+
+        <aside class="inspector" id="inspector" aria-label="Module and Blast-Radius Inspector"></aside>
+      </main>
+    </div>
+
+    <script type="module" src="./assets/app/browser/main.js"></script>
+  </body>
+</html>

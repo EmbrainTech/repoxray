@@ -1,0 +1,67 @@
+{
+  "name": "repoxray",
+  "version": "1.0.0",
+  "description": "Zero-AI deterministic multi-language codebase architecture X-ray, cycle & hotspot analyzer, adaptive README SVG card generator, PR blast-radius GitHub Action, and zero-install browser explorer.",
+  "type": "module",
+  "packageManager": "pnpm@12.16.1",
+  "license": "MIT",
+  "author": "EmbrainTech <322642589+EmbrainTech@users.noreply.github.com>",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/EmbrainTech/repoxray.git"
+  },
+  "homepage": "https://embraintech.github.io/repoxray/",
+  "bugs": {
+    "url": "https://github.com/EmbrainTech/repoxray/issues"
+  },
+  "keywords": [
+    "architecture",
+    "dependency-graph",
+    "circular-dependencies",
+    "blast-radius",
+    "static-analysis",
+    "codebase-visualization",
+    "svg",
+    "github-action",
+    "typescript",
+    "python",
+    "rust",
+    "go"
+  ],
+  "bin": {
+    "repoxray": "./dist/cli.js"
+  },
+  "main": "./dist/core/index.js",
+  "types": "./dist/core/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/core/index.d.ts",
+      "import": "./dist/core/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "assets",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "pnpm run build:node && pnpm run build:action && pnpm run build:browser && pnpm run build:test",
+    "build:node": "tsc -p tsconfig.json",
+    "build:action": "tsc -p tsconfig.action.json",
+    "build:browser": "tsc -p tsconfig.browser.json",
+    "build:test": "tsc -p tsconfig.test.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.action.json --noEmit && tsc -p tsconfig.browser.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "node --test dist-test/tests/*.test.js",
+    "pii:check": "node scripts/pii_check.mjs"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^24.1.0",
+    "typescript": "^5.9.3"
+  }
+}

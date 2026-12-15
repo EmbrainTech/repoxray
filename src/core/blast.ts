@@ -1,0 +1,228 @@
+import type {
+  BlastRadiusNode,
+  BlastRadiusReport,
+  CycleDelta,
+  FileHotspot,
+  ModuleNode,
+  RepoXrayReport,
+  RiskTier,
+} from './types.js';
+import { computeCycleDelta } from './graph.js';
+import { isTestFile } from './lexer.js';
+import { normalizeRepoPath } from './path_posix.js';
+
+export function riskTierFromScore(score: number): RiskTier {
+  if (score >= 75) return 'CRITICAL';
+  if (score >= 50) return 'HIGH';
+  if (score >= 25) return 'MEDIUM';
+  return 'LOW';
+}
+
+export function computeBlastRadius(
+  report: RepoXrayReport,
+  changedFiles: string[],
+  baseReport?: RepoXrayReport,
+): BlastRadiusReport {
+  const normalizedChanged = Array.from(
+    new Set(changedFiles.map(normalizeRepoPath).filter(Boolean)),
+  ).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+
+  const nodeByPath = new Map<string, ModuleNode>();
+  const goNonTestByDir = new Map<string, string[]>();
+
+  for (const node of report.nodes) {
+    nodeByPath.set(node.path, node);
+    if (node.language === 'go' && !isTestFile(node.path, 'go')) {
+      const list = goNonTestByDir.get(node.directory) ?? [];
+      list.push(node.path);
+      goNonTestByDir.set(node.directory, list);
+    }
+  }
+  for (const list of goNonTestByDir.values()) {
+    list.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  }
+
+  const hotspotByPath = new Map<string, FileHotspot>();
+  for (const h of report.hotspots.hotspots) {
+    hotspotByPath.set(h.path, h);
+  }
+  for (const node of report.nodes) {
+    if (node.hotspot && !hotspotByPath.has(node.path)) {
+      hotspotByPath.set(node.path, node.hotspot);
+    }
+  }
+
+  // Reverse dependency graph: if `from -> to`, changing `to` impacts `from`.
+  const revAdj = new Map<string, Set<string>>();
+  for (const edge of report.edges) {
+    let set = revAdj.get(edge.to);
+    if (!set) {
+      set = new Set<string>();
+      revAdj.set(edge.to, set);
+    }
+    set.add(edge.from);
+  }
+
+  const visited = new Set<string>(normalizedChanged);
+  const queue: Array<{ path: string; distance: number; viaPath: string[] }> = [];
+
+  for (const cf of normalizedChanged) {
+    if (nodeByPath.has(cf)) {
+      queue.push({ path: cf, distance: 0, viaPath: [cf] });
+    }
+  }
+
+  const transitiveDependents: BlastRadiusNode[] = [];
+  let head = 0;
+
+  while (head < queue.length) {
+    const cur = queue[head++];
+    const neighbors = new Set<string>(revAdj.get(cur.path) ?? []);
+
+    // Same-package Go sibling propagation without emitting fake intra-package cycles
+    const curNode = nodeByPath.get(cur.path);
+    if (curNode && curNode.language === 'go' && !isTestFile(curNode.path, 'go')) {
+      const siblings = goNonTestByDir.get(curNode.directory) ?? [];
+      for (const sib of siblings) {
+        if (sib !== cur.path) {
+          neighbors.add(sib);
+        }
+      }
+    }
+
+    const sortedNeighbors = Array.from(neighbors).sort((a, b) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    );
+
+    for (const nextPath of sortedNeighbors) {
+      if (visited.has(nextPath)) continue;
+      if (!nodeByPath.has(nextPath)) continue;
+      visited.add(nextPath);
+
+      const nextDist = cur.distance + 1;
+      const viaPath = [...cur.viaPath, nextPath];
+      const hotspot = hotspotByPath.get(nextPath);
+
+      transitiveDependents.push({
+        path: nextPath,
+        distance: nextDist,
+        viaPath,
+        isHotspot: (hotspot?.hotspotScore ?? 0) >= 50,
+        busFactorRisk: hotspot?.busFactorRisk ?? false,
+      });
+
+      queue.push({ path: nextPath, distance: nextDist, viaPath });
+    }
+  }
+
+  transitiveDependents.sort((a, b) => {
+    if (a.distance !== b.distance) return a.distance - b.distance;
+    return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+  });
+
+  const directDependents = transitiveDependents
+    .filter((n) => n.distance === 1)
+    .map((n) => n.path)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+
+  const existingChanged = normalizedChanged.filter((p) => nodeByPath.has(p));
+  const uniqueImpacted = new Set<string>([
+    ...existingChanged,
+    ...directDependents,
+    ...transitiveDependents.map((n) => n.path),
+  ]);
+  const totalImpactedCount = uniqueImpacted.size;
+
+  const totalFiles = report.nodes.length;
+  const impactedRatioPercent =
+    totalFiles > 0
+      ? Math.min(100, Math.round((totalImpactedCount / totalFiles) * 10000) / 100)
+      : 0;
+
+  const touchedHotspots: FileHotspot[] = [];
+  const busFactorAlerts: FileHotspot[] = [];
+  for (const p of Array.from(uniqueImpacted).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
+    const h = hotspotByPath.get(p);
+    if (h && h.hotspotScore > 0) {
+      touchedHotspots.push(h);
+    }
+    if (h && h.busFactorRisk) {
+      busFactorAlerts.push(h);
+    }
+  }
+  touchedHotspots.sort((a, b) => {
+    if (b.hotspotScore !== a.hotspotScore) return b.hotspotScore - a.hotspotScore;
+    return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+  });
+  busFactorAlerts.sort((a, b) => {
+    if (b.commits !== a.commits) return b.commits - a.commits;
+    return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+  });
+
+  const cycleDelta: CycleDelta | null = baseReport
+    ? computeCycleDelta(baseReport.cycles, report.cycles)
+    : null;
+
+  let touchedCycleFiles = 0;
+  for (const cf of normalizedChanged) {
+    const node = nodeByPath.get(cf);
+    if (node && node.cycleId !== null) {
+      touchedCycleFiles++;
+    }
+  }
+
+  // Exact Section 4.1 deterministic risk formula
+  const reachScore = Math.min(
+    45,
+    (impactedRatioPercent / 100) * 60 + Math.min(20, transitiveDependents.length * 1.5),
+  );
+  const hotspotScore = Math.min(
+    25,
+    touchedHotspots.reduce((s, h) => s + h.hotspotScore * 0.25, 0),
+  );
+  const cycleScore = Math.min(
+    20,
+    (cycleDelta ? cycleDelta.added.length * 10 : 0) + touchedCycleFiles * 4,
+  );
+  const busFactorScore = Math.min(10, busFactorAlerts.length * 5);
+  const riskScore = Math.round(
+    Math.min(100, reachScore + hotspotScore + cycleScore + busFactorScore),
+  );
+  const riskTier = riskTierFromScore(riskScore);
+
+  const summaryLines: string[] = [
+    `Risk Score: ${riskScore}/100 (${riskTier})`,
+    `Changed files: ${normalizedChanged.length} | Direct dependents: ${directDependents.length} | Transitive dependents: ${transitiveDependents.length} | Total impacted: ${totalImpactedCount}/${totalFiles} (${impactedRatioPercent}%)`,
+  ];
+  if (cycleDelta) {
+    summaryLines.push(
+      `Cycle Delta: +${cycleDelta.added.length} added, -${cycleDelta.resolved.length} resolved, ${cycleDelta.persisting.length} persisting`,
+    );
+  } else if (touchedCycleFiles > 0) {
+    summaryLines.push(`Changed files inside dependency cycles: ${touchedCycleFiles}`);
+  }
+  if (touchedHotspots.length > 0) {
+    summaryLines.push(
+      `Touched hotspots: ${touchedHotspots.slice(0, 3).map((h) => `${h.path} (${h.hotspotScore})`).join(', ')}`,
+    );
+  }
+  if (busFactorAlerts.length > 0) {
+    summaryLines.push(
+      `Bus-factor warnings: ${busFactorAlerts.map((b) => `${b.path} (${b.topAuthor} ${Math.round(b.topAuthorShare * 100)}%)`).join(', ')}`,
+    );
+  }
+
+  return {
+    changedFiles: normalizedChanged,
+    directDependents,
+    transitiveDependents,
+    totalImpactedCount,
+    impactedRatioPercent,
+    touchedHotspots,
+    busFactorAlerts,
+    cycleDelta,
+    riskScore,
+    riskTier,
+    summaryLines,
+  };
+}

@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "dist-action",
+    "declaration": false
+  },
+  "include": [
+    "src/core/**/*.ts",
+    "src/node/**/*.ts",
+    "src/action/**/*.ts"
+  ]
+}

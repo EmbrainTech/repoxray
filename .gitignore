@@ -1,0 +1,15 @@
+# Dependencies
+node_modules/
+
+# Build outputs (dist-action/ and pnpm-lock.yaml are intentionally tracked)
+dist/
+dist-test/
+docs/assets/app/
+
+# Local analysis artifacts
+.repoxray/
+*.tsbuildinfo
+
+# OS & Editor noise
+.DS_Store
+Thumbs.db

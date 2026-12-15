@@ -1,0 +1,372 @@
+import { execFileSync } from 'node:child_process';
+import * as path from 'node:path';
+import { DEFAULT_MAX_FILES, GitignoreMatcher, MAX_FILE_BYTES, isBinaryBuffer, isDefaultIgnoredDirName, isSupportedConfigFile, isSupportedSourceFile, toPosixRelative, } from './fs_walker.js';
+export const DEFAULT_MAX_COMMITS = 500;
+const GIT_TIMEOUT_MS = 30000;
+const GIT_MAX_BUFFER = 64 * 1024 * 1024;
+export function validateGitRef(ref) {
+    const trimmed = ref.trim();
+    if (!trimmed) {
+        throw new Error('Git ref must not be empty');
+    }
+    if (trimmed.startsWith('-')) {
+        throw new Error(`Invalid git ref (must not start with '-'): ${trimmed}`);
+    }
+    if (/[\0\r\n]/.test(trimmed)) {
+        throw new Error('Invalid git ref (contains control characters)');
+    }
+    return trimmed;
+}
+function runGitText(cwd, args) {
+    try {
+        return execFileSync('git', ['--no-pager', '-c', 'core.quotePath=false', ...args], {
+            cwd,
+            encoding: 'utf8',
+            timeout: GIT_TIMEOUT_MS,
+            maxBuffer: GIT_MAX_BUFFER,
+            stdio: ['ignore', 'pipe', 'pipe'],
+        });
+    }
+    catch {
+        return null;
+    }
+}
+function runGitBuffer(cwd, args, input) {
+    try {
+        return execFileSync('git', ['--no-pager', '-c', 'core.quotePath=false', ...args], {
+            cwd,
+            input,
+            timeout: GIT_TIMEOUT_MS,
+            maxBuffer: GIT_MAX_BUFFER,
+            stdio: [input !== undefined ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+        });
+    }
+    catch {
+        return null;
+    }
+}
+export function isGitRepository(cwd) {
+    const out = runGitText(cwd, ['rev-parse', '--is-inside-work-tree']);
+    return out !== null && out.trim() === 'true';
+}
+export function isShallowRepository(cwd) {
+    const out = runGitText(cwd, ['rev-parse', '--is-shallow-repository']);
+    return out !== null && out.trim() === 'true';
+}
+export function isResolvableRef(cwd, ref) {
+    let safeRef;
+    try {
+        safeRef = validateGitRef(ref);
+    }
+    catch {
+        return false;
+    }
+    const out = runGitText(cwd, ['rev-parse', '--verify', '--quiet', `${safeRef}^{commit}`]);
+    return out !== null && out.trim().length > 0;
+}
+export function detectRepoName(cwd) {
+    const remoteUrl = runGitText(cwd, ['remote', 'get-url', 'origin']);
+    if (remoteUrl) {
+        const trimmed = remoteUrl.trim();
+        const match = trimmed.match(/[:/]([^/:]+\/[^/]+?)(?:\.git)?$/);
+        if (match && match[1]) {
+            return match[1];
+        }
+    }
+    return path.basename(path.resolve(cwd)) || 'repository';
+}
+const COMMIT_MARKER = '__REPOXRAY_COMMIT__';
+export function parseGitLogNumstat(logOutput) {
+    const commits = [];
+    const lines = logOutput.split(/\r?\n/);
+    let current = null;
+    let expectingHeader = false;
+    for (const line of lines) {
+        if (line === COMMIT_MARKER) {
+            if (current) {
+                commits.push(current);
+            }
+            current = null;
+            expectingHeader = true;
+            continue;
+        }
+        if (expectingHeader) {
+            expectingHeader = false;
+            const parts = line.split('\x1f');
+            const sha = parts[0] ?? '';
+            const author = parts[1] ?? 'unknown';
+            const sec = Number.parseInt(parts[2] ?? '0', 10);
+            current = {
+                sha,
+                author,
+                timestampMs: Number.isFinite(sec) ? sec * 1000 : 0,
+                files: [],
+            };
+            continue;
+        }
+        if (!current || !line)
+            continue;
+        const firstTab = line.indexOf('\t');
+        if (firstTab < 0)
+            continue;
+        const secondTab = line.indexOf('\t', firstTab + 1);
+        if (secondTab < 0)
+            continue;
+        const addedStr = line.slice(0, firstTab);
+        const deletedStr = line.slice(firstTab + 1, secondTab);
+        const rawPath = line.slice(secondTab + 1);
+        if (!rawPath)
+            continue;
+        const added = addedStr === '-' ? 0 : Number.parseInt(addedStr, 10) || 0;
+        const deleted = deletedStr === '-' ? 0 : Number.parseInt(deletedStr, 10) || 0;
+        const posixPath = toPosixRelative(rawPath);
+        if (!posixPath)
+            continue;
+        current.files.push({
+            path: posixPath,
+            added,
+            deleted,
+        });
+    }
+    if (current) {
+        commits.push(current);
+    }
+    return commits;
+}
+export function readGitHistory(cwd, maxCommits = DEFAULT_MAX_COMMITS) {
+    if (!isGitRepository(cwd)) {
+        return { commits: [], historyStatus: 'unavailable' };
+    }
+    if (!isResolvableRef(cwd, 'HEAD')) {
+        return { commits: [], historyStatus: 'unavailable' };
+    }
+    const safeLimit = Math.max(1, Math.floor(maxCommits));
+    const logText = runGitText(cwd, [
+        'log',
+        '--relative',
+        '-n',
+        String(safeLimit),
+        '--numstat',
+        '--no-renames',
+        `--format=${COMMIT_MARKER}%n%H%x1f%aN%x1f%ct`,
+    ]);
+    if (logText === null) {
+        return { commits: [], historyStatus: 'unavailable' };
+    }
+    const commits = parseGitLogNumstat(logText);
+    if (commits.length === 0) {
+        return { commits: [], historyStatus: 'unavailable' };
+    }
+    const shallow = isShallowRepository(cwd);
+    return {
+        commits,
+        historyStatus: shallow ? 'shallow_or_empty' : 'complete',
+    };
+}
+export function getChangedFiles(cwd, baseRef, headRef = 'HEAD') {
+    if (!isGitRepository(cwd)) {
+        return { ok: false, files: [], reason: 'Not a git repository' };
+    }
+    let safeBase;
+    let safeHead;
+    try {
+        safeBase = validateGitRef(baseRef);
+        safeHead = validateGitRef(headRef);
+    }
+    catch (err) {
+        return {
+            ok: false,
+            files: [],
+            reason: err instanceof Error ? err.message : String(err),
+        };
+    }
+    if (!isResolvableRef(cwd, safeBase)) {
+        return { ok: false, files: [], reason: `Base ref '${safeBase}' is not resolvable locally` };
+    }
+    if (!isResolvableRef(cwd, safeHead)) {
+        return { ok: false, files: [], reason: `Head ref '${safeHead}' is not resolvable locally` };
+    }
+    // Prefer merge-base diff (three-dot equivalent) if merge-base exists, else direct two-dot diff
+    const mergeBaseOut = runGitText(cwd, ['merge-base', safeBase, safeHead]);
+    const effectiveBase = mergeBaseOut && mergeBaseOut.trim() ? mergeBaseOut.trim() : safeBase;
+    const diffOut = runGitText(cwd, [
+        'diff',
+        '--relative',
+        '--name-only',
+        '--no-renames',
+        '-z',
+        effectiveBase,
+        safeHead,
+        '--',
+    ]);
+    if (diffOut === null) {
+        return {
+            ok: false,
+            files: [],
+            reason: `git diff failed for ${safeBase}..${safeHead}`,
+        };
+    }
+    const files = diffOut
+        .split('\0')
+        .map((f) => toPosixRelative(f))
+        .filter((f) => f.length > 0)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    return { ok: true, files };
+}
+function parseLsTreeEntries(buf) {
+    const entries = [];
+    let offset = 0;
+    while (offset < buf.length) {
+        const nulIdx = buf.indexOf(0, offset);
+        if (nulIdx < 0)
+            break;
+        const record = buf.subarray(offset, nulIdx).toString('utf8');
+        offset = nulIdx + 1;
+        const tabIdx = record.indexOf('\t');
+        if (tabIdx < 0)
+            continue;
+        const meta = record.slice(0, tabIdx).trim().split(/\s+/);
+        const entryPath = toPosixRelative(record.slice(tabIdx + 1));
+        if (meta.length < 4 || !entryPath)
+            continue;
+        const type = meta[1];
+        const sha = meta[2];
+        const sizeStr = meta[3];
+        if (type !== 'blob')
+            continue;
+        const size = sizeStr === '-' ? 0 : Number.parseInt(sizeStr, 10) || 0;
+        entries.push({ sha, size, path: entryPath });
+    }
+    return entries;
+}
+function readBlobsBatch(cwd, shas) {
+    const result = new Map();
+    if (shas.length === 0)
+        return result;
+    const uniqueShas = Array.from(new Set(shas));
+    const input = uniqueShas.join('\n') + '\n';
+    const raw = runGitBuffer(cwd, ['cat-file', '--batch'], input);
+    if (!raw)
+        return result;
+    let offset = 0;
+    while (offset < raw.length) {
+        const nlIdx = raw.indexOf(0x0a, offset);
+        if (nlIdx < 0)
+            break;
+        const header = raw.subarray(offset, nlIdx).toString('utf8').trim();
+        offset = nlIdx + 1;
+        if (!header)
+            continue;
+        if (header.endsWith(' missing'))
+            continue;
+        const parts = header.split(' ');
+        if (parts.length < 3)
+            continue;
+        const sha = parts[0];
+        const size = Number.parseInt(parts[2], 10);
+        if (!Number.isFinite(size) || size < 0 || offset + size > raw.length)
+            break;
+        const contentBuf = raw.subarray(offset, offset + size);
+        result.set(sha, contentBuf);
+        offset += size;
+        if (offset < raw.length && raw[offset] === 0x0a) {
+            offset += 1;
+        }
+    }
+    return result;
+}
+export function readRepoFilesAtRef(cwd, ref, maxFiles = DEFAULT_MAX_FILES) {
+    if (!isGitRepository(cwd)) {
+        return { ok: false, files: [], truncated: false, reason: 'Not a git repository' };
+    }
+    let safeRef;
+    try {
+        safeRef = validateGitRef(ref);
+    }
+    catch (err) {
+        return {
+            ok: false,
+            files: [],
+            truncated: false,
+            reason: err instanceof Error ? err.message : String(err),
+        };
+    }
+    if (!isResolvableRef(cwd, safeRef)) {
+        return {
+            ok: false,
+            files: [],
+            truncated: false,
+            reason: `Git ref '${safeRef}' is not resolvable`,
+        };
+    }
+    const treeBuf = runGitBuffer(cwd, ['ls-tree', '-r', '-l', '-z', safeRef, '--', '.']);
+    if (!treeBuf) {
+        return {
+            ok: false,
+            files: [],
+            truncated: false,
+            reason: `git ls-tree failed for '${safeRef}'`,
+        };
+    }
+    const allEntries = parseLsTreeEntries(treeBuf).sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+    // Check for root .gitignore at this ref
+    const gitignoreEntries = allEntries.filter((e) => e.path === '.gitignore' || e.path.endsWith('/.gitignore'));
+    const matcher = new GitignoreMatcher();
+    if (gitignoreEntries.length > 0) {
+        const giBlobs = readBlobsBatch(cwd, gitignoreEntries.map((e) => e.sha));
+        for (const gi of gitignoreEntries) {
+            const buf = giBlobs.get(gi.sha);
+            if (!buf || isBinaryBuffer(buf))
+                continue;
+            const baseDir = gi.path.includes('/') ? gi.path.slice(0, gi.path.lastIndexOf('/')) : '';
+            matcher.addRules(buf.toString('utf8'), baseDir);
+        }
+    }
+    const selectedConfigs = [];
+    const selectedSources = [];
+    let truncated = false;
+    for (const entry of allEntries) {
+        const segments = entry.path.split('/');
+        let hasIgnoredDir = false;
+        for (let i = 0; i < segments.length - 1; i++) {
+            if (isDefaultIgnoredDirName(segments[i])) {
+                hasIgnoredDir = true;
+                break;
+            }
+        }
+        if (hasIgnoredDir)
+            continue;
+        const isSource = isSupportedSourceFile(entry.path);
+        const isConfig = !isSource && isSupportedConfigFile(entry.path);
+        if (!isSource && !isConfig)
+            continue;
+        if (matcher.isIgnored(entry.path, false))
+            continue;
+        if (entry.size > MAX_FILE_BYTES)
+            continue;
+        if (isSource) {
+            if (selectedSources.length >= maxFiles) {
+                truncated = true;
+                continue;
+            }
+            selectedSources.push(entry);
+        }
+        else {
+            selectedConfigs.push(entry);
+        }
+    }
+    const selected = [...selectedConfigs, ...selectedSources].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+    const blobs = readBlobsBatch(cwd, selected.map((e) => e.sha));
+    const files = [];
+    for (const entry of selected) {
+        const buf = blobs.get(entry.sha);
+        if (!buf || isBinaryBuffer(buf))
+            continue;
+        files.push({
+            path: entry.path,
+            content: buf.toString('utf8'),
+            sizeBytes: buf.length,
+        });
+    }
+    return { ok: true, files, truncated };
+}
