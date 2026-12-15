@@ -350,9 +350,9 @@ describe('core_parsers: Go go.mod, replace, raw strings, and package linking', (
 
     const report = analyzeRepository(files, []);
     const mainTargets = report.edges.filter((e) => e.from === 'cmd/app/main.go').map((e) => e.to).sort();
+    // Canonical primary Go package file resolution prevents quadratic N x M all-pairs edges
     assert.deepEqual(mainTargets, [
       'internal/auth/token.go',
-      'internal/auth/verify.go',
       'third_party/localpkg/helper/helper.go',
     ]);
     assert.equal(report.cycles.length, 0);

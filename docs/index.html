@@ -6,7 +6,7 @@
     <title>repoxray — Deterministic Multi-Language Architecture X-Ray</title>
     <meta
       name="description"
-      content="Zero-AI deterministic static codebase architecture X-ray, cycle detector, Git hotspot analyzer, and interactive blast-radius explorer."
+      content="Zero-AI deterministic static codebase architecture X-ray, Health Grade, cycle detector, Git hotspot analyzer, and interactive blast-radius explorer."
     />
     <link rel="stylesheet" href="./styles.css" />
   </head>
@@ -31,14 +31,14 @@
             id="repo-input"
             class="text-input repo-input"
             type="text"
-            placeholder="owner/repo or https://github.com/owner/repo/tree/branch"
+            placeholder="owner/repo or https://github.com/owner/repo"
             aria-label="GitHub repository URL or owner/repo"
           />
           <button type="button" class="btn btn-secondary" id="pat-toggle-btn" aria-expanded="false" title="Supply an optional GitHub Personal Access Token for private or large repositories">
             PAT
           </button>
           <button type="submit" class="btn btn-primary" id="analyze-btn">Analyze</button>
-          <button type="button" class="btn btn-secondary" id="demo-btn">Offline Demo</button>
+          <button type="button" class="btn btn-secondary" id="demo-btn">Demo</button>
         </form>
 
         <div class="header-actions">
@@ -46,15 +46,29 @@
             Upload JSON
           </label>
           <input id="upload-json-input" type="file" accept=".json,application/json" hidden />
+          <button type="button" class="btn btn-secondary" id="copy-md-btn" title="Copy README badge & SVG Markdown">Copy MD</button>
+          <button type="button" class="btn btn-secondary" id="copy-svg-btn" title="Copy Camo-safe SVG markup">Copy SVG</button>
+          <button type="button" class="btn btn-secondary" id="copy-mermaid-btn" title="Copy Mermaid flowchart">Copy Mermaid</button>
+          <button type="button" class="btn btn-secondary" id="copy-share-btn" title="Copy shareable link">Share</button>
           <button type="button" class="btn btn-secondary" id="export-svg-btn">Export SVG</button>
           <button type="button" class="btn btn-secondary" id="export-json-btn">Export JSON</button>
           <select id="theme-select" class="select-input" aria-label="Color theme">
-            <option value="system">Theme: System</option>
-            <option value="light">Theme: Light</option>
-            <option value="dark">Theme: Dark</option>
+            <option value="system">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
           </select>
         </div>
       </header>
+
+      <div class="preset-bar" id="preset-bar" aria-label="Instant real open-source repository presets">
+        <span class="preset-label">Instant X-Ray Presets:</span>
+        <button type="button" class="preset-pill is-active" data-preset="demo" aria-pressed="true">Polyglot Demo</button>
+        <button type="button" class="preset-pill" data-preset="hono" aria-pressed="false">honojs/hono (TS)</button>
+        <button type="button" class="preset-pill" data-preset="flask" aria-pressed="false">pallets/flask (Python)</button>
+        <button type="button" class="preset-pill" data-preset="ripgrep" aria-pressed="false">BurntSushi/ripgrep (Rust)</button>
+        <button type="button" class="preset-pill" data-preset="gin" aria-pressed="false">gin-gonic/gin (Go)</button>
+        <button type="button" class="preset-pill" data-preset="repoxray" aria-pressed="false">repoxray (Self)</button>
+      </div>
 
       <div class="pat-drawer" id="pat-drawer" hidden>
         <label class="pat-label" for="pat-input">GitHub PAT (in-memory only, uses authenticated blob API):</label>
@@ -80,6 +94,10 @@
           <span class="kpi-label">Repository</span>
           <span class="kpi-value kpi-repo" id="kpi-repo">-</span>
         </div>
+        <div class="kpi-card" id="kpi-health-card">
+          <span class="kpi-label">Health Grade</span>
+          <span class="kpi-value" id="kpi-health">-</span>
+        </div>
         <div class="kpi-card">
           <span class="kpi-label">Files</span>
           <span class="kpi-value" id="kpi-files">0</span>
@@ -93,7 +111,7 @@
           <span class="kpi-value" id="kpi-edges">0</span>
         </div>
         <div class="kpi-card" id="kpi-cycles-card">
-          <span class="kpi-label">Cycles (SCC)</span>
+          <span class="kpi-label">Runtime Cycles</span>
           <span class="kpi-value" id="kpi-cycles">0</span>
         </div>
         <div class="kpi-card">
@@ -112,9 +130,18 @@
             id="search-input"
             class="text-input search-input"
             type="search"
-            placeholder="Filter file path, directory, or symbol..."
+            placeholder="Filter files or modules (/)"
             aria-label="Filter graph nodes"
           />
+          <div class="segmented" role="group" aria-label="Graph view mode">
+            <button type="button" class="btn btn-seg" id="view-clusters-btn" aria-pressed="false">
+              Clusters
+            </button>
+            <button type="button" class="btn btn-seg is-active" id="view-files-btn" aria-pressed="true">
+              Files
+            </button>
+          </div>
+          <button type="button" class="btn btn-toggle is-active" id="cluster-reset-btn" hidden></button>
           <button type="button" class="btn btn-toggle" id="cycles-only-btn" aria-pressed="false">
             Cycles Only
           </button>
@@ -129,13 +156,16 @@
           <button type="button" class="btn btn-secondary btn-icon" id="zoom-out-btn" title="Zoom out" aria-label="Zoom out">-</button>
           <span class="zoom-label" id="zoom-label">100%</span>
           <button type="button" class="btn btn-secondary btn-icon" id="zoom-in-btn" title="Zoom in" aria-label="Zoom in">+</button>
-          <button type="button" class="btn btn-secondary" id="zoom-fit-btn" title="Fit graph to view">Fit</button>
+          <button type="button" class="btn btn-secondary" id="zoom-fit-btn" title="Fit graph to view (f)">Fit</button>
         </div>
       </section>
 
       <main class="workspace">
         <div class="canvas-pane" id="canvas-pane">
           <svg id="graph-svg" class="graph-svg" role="img" aria-label="Interactive repository dependency graph"></svg>
+          <div class="minimap-box" title="Click minimap to jump viewport">
+            <svg id="minimap-svg" class="minimap-svg" viewBox="0 0 164 104" width="164" height="104" aria-hidden="true"></svg>
+          </div>
           <div class="canvas-legend">
             <span class="legend-item"><i class="dot lang-typescript"></i>TS</span>
             <span class="legend-item"><i class="dot lang-javascript"></i>JS</span>
@@ -145,7 +175,8 @@
             <span class="legend-sep">|</span>
             <span class="legend-item"><i class="swatch swatch-cycle"></i>Cycle</span>
             <span class="legend-item"><i class="swatch swatch-hotspot"></i>Hotspot</span>
-            <span class="legend-item"><i class="swatch swatch-blast"></i>Blast Radius</span>
+            <span class="legend-item"><i class="swatch swatch-blast"></i>Downstream Blast</span>
+            <span class="legend-item"><i class="swatch swatch-upstream"></i>Upstream Import</span>
           </div>
           <div class="canvas-empty" id="canvas-empty" hidden>
             No modules match the active filters.

@@ -1,31 +1,26 @@
 # Reddit Launch Copy (`r/typescript`, `r/programming`, `r/webdev`)
 
 ## Title Options
-
-- **Option A (`r/typescript`):** I built `repoxray`: a zero-dependency TypeScript codebase X-ray (TS/JS/Python/Rust/Go) that compiles the exact same `core/` engine to CLI, GitHub Action, and a zero-bundler browser SPA
-- **Option B (`r/programming`):** RepoXray: Deterministic 5-language dependency graph, iterative Tarjan cycle detector, Git hotspot fusion, and Camo-safe Light/Dark README SVG (`"dependencies": {}`)
+- **Option A (`r/typescript`):** I built `repoxray`: zero-dependency 5-language architecture X-ray with Health Grade, `.repoxray.json` boundary rules, Mermaid PR blast-radius comments, SARIF 2.1.0, and 1-click browser explorer (`hono`, `flask`, `ripgrep`, `gin`)
+- **Option B (`r/programming`):** RepoXray: Deterministic 5-language dependency graph & PR blast-radius analyzer (`"dependencies": {}`), benchmarked on Hono, Flask, Ripgrep, and Gin in ~496–615 ms
 
 ---
 
 ## Body
 
-I got tired of choosing between AI diagram generators that hallucinate module edges and static tools that pull in Graphviz + 80 npm packages just to find circular imports in a single language.
+I built **repoxray** (`npx repoxray`) with one hard constraint: **zero runtime dependencies** (`"dependencies": {}`) and **zero AI**.
 
-So I built **repoxray** (`npx repoxray`) with one strict constraint: **zero runtime dependencies** (`"dependencies": {}`) and **zero AI**.
+### Benchmarked on real OSS repos (cold Node 24 CLI, `--no-tests` production source)
+- **honojs/hono** (265 TS files): 728 edges (394 runtime / 334 type-only), 4 runtime cycles (10 files) + 4 type-only, Health **C (53/100)** — ~615 ms
+- **pallets/flask** (35 Python files): 203 edges (173 runtime / 30 `TYPE_CHECKING`), 2 runtime cycles (13 files) + 1 type-only, Health **D (42/100)** — ~610 ms
+- **BurntSushi/ripgrep** (88 Rust files): 221 edges, 5 cycles, Health **D (43/100)** — ~552 ms
+- **gin-gonic/gin** (59 Go files): 20 canonical package links, 0 cycles, Health **A (91/100)** — ~496 ms
 
-### What it does
-- **5-language static parser + monorepo resolver:** TypeScript, JavaScript, Python, Rust, and Go. Uses clean-room character state-machine lexers (handles Rust lifetimes vs char literals, `r#"..."#` raw strings, nested `use crate::{...}`, inline `#[cfg(test)] mod tests` isolation, JSONC `tsconfig.json` `paths` + `extends`, `go.mod` `replace`, Python `src/` layout & relative dots).
-- **Iterative Tarjan SCC + Cycle Delta:** Canonical strongly connected components (safe on deep graphs without call-stack overflow) plus `--blast-radius` diffing against `--base` to catch newly introduced cycles (`+N added / -M resolved`).
-- **Structural × Git Evolution Fusion:** Combines transitive reverse-BFS blast radius with Git churn, recency decay, co-change coupling, and bus-factor warnings (`commits >= 3 && topAuthorShare >= 0.8`) into a deterministic `0–100` score.
-- **Camo-safe Adaptive README SVG:** Generates a condensation-DAG SVG card using CSS `@media (prefers-color-scheme: dark)` inside `<style>` with zero `<script>` and zero presentation `fill`/`stroke` attributes, so it switches seamlessly between GitHub Light and Dark themes.
-- **Zero-install Browser Explorer:** https://embraintech.github.io/repoxray/ — `tsc` compiles the exact same `src/core/` folder to native browser ESM (`"types": []` in `tsconfig.browser.json`). Paste any public GitHub URL and it uses at most 3 metadata/tree/commit API calls + downloads sources from `raw.githubusercontent.com` to bypass the 60 req/hr REST API limit.
+### Highlights
+- **Runtime vs Type-Only Cycles:** Separates TS `import type` / inline `import { type A }` and Python `if TYPE_CHECKING:` blocks so CI never screams over type-only cycles.
+- **5-Language Monorepo Resolver:** Supports TS 5.5 `${configDir}`, `package.json` `"exports"`/`"imports"` (`#subpath`), Rust 2024 `use<'a>`, `#[path = "..."]`, `[lib] name`/`path`, `go.work`, and canonical Go package linking.
+- **Health Grade (`A+`–`F`), `.repoxray.json` Rules & Multi-Format Export:** `--svg` (landscape Camo-safe Light/Dark executive card), `--mermaid`, `--badge` (Shields.io JSON), `--sarif` (SARIF 2.1.0), and `--html` (standalone offline report).
+- **Visual PR Blast-Radius Action:** Embeds a native GitHub Mermaid blast-radius map, Health Grade, rule violations, and hidden co-change reminders in one sticky PR comment.
+- **Zero-Install Browser Explorer:** https://embraintech.github.io/repoxray/ — try 1-click presets for Hono, Flask, Ripgrep, and Gin with Cluster ↔ File toggle, minimap, and Shift+Click multi-file PR blast simulation.
 
-### Try it locally
-```bash
-npx repoxray
-npx repoxray . --svg repoxray.svg --fail-on-cycles
-```
-
-Repo: https://github.com/EmbrainTech/repoxray (MIT)
-
-Happy to answer questions about the clean-room lexer edge cases, Camo SVG quirks, or sharing `core/` between NodeNext and Browser ESM without a bundler!
+Repo (MIT): https://github.com/EmbrainTech/repoxray

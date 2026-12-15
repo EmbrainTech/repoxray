@@ -24,11 +24,13 @@ export {
   isResolvableRef,
   isShallowRepository,
   parseGitLogNumstat,
+  readBlobsBatch,
   readGitHistory,
   readRepoFilesAtRef,
   validateGitRef,
 } from './git_history.js';
 export type {
+  BlobBatchResult,
   ChangedFilesResult,
   GitHistoryResult,
   GitSnapshotResult,

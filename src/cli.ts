@@ -3,13 +3,24 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  RepoXrayConfigError,
   analyzeRepository,
   computeBlastRadius,
+  exportMermaidDiagram,
+  exportSarifReport,
+  exportShieldsBadgeJson,
+  exportStandaloneHtml,
+  parseRepoXrayConfigStrict,
   renderArchitectureSvg,
 } from './core/index.js';
 import type {
   BlastRadiusReport,
+  FileInput,
+  HealthGrade,
+  LanguageId,
+  RepoXrayConfig,
   RepoXrayReport,
+  SvgDetailMode,
   SvgThemeMode,
 } from './core/types.js';
 import {
@@ -28,16 +39,27 @@ export interface CliOptions {
   targetPath: string;
   svg: string | null;
   json: string | null;
+  mermaid: string | null;
+  badge: string | null;
+  sarif: string | null;
+  html: string | null;
   blastRadius: boolean;
   base: string | undefined;
   head: string;
+  headExplicit: boolean;
   changed: string[] | undefined;
+  configPath: string | undefined;
   theme: SvgThemeMode;
+  detail: SvgDetailMode;
   out: string | undefined;
+  includeTests: boolean | undefined;
+  includeTypeCycles: boolean;
+  exclude: string[];
   maxFiles: number;
   maxCommits: number;
   failOnCycles: boolean;
   failOnRisk: number | undefined;
+  failOnRules: boolean;
   quiet: boolean;
   help: boolean;
   version: boolean;
@@ -54,6 +76,7 @@ export interface CliIo {
   cwd?: string;
   stdout?: (msg: string) => void;
   stderr?: (msg: string) => void;
+  color?: boolean;
 }
 
 function isExistingDirectory(candidate: string, cwd: string): boolean {
@@ -91,21 +114,39 @@ function parseTheme(raw: string): SvgThemeMode {
   throw new CliUsageError(`Invalid --theme "${raw}". Expected auto, light, or dark.`);
 }
 
+function parseDetail(raw: string): SvgDetailMode {
+  if (raw === 'auto' || raw === 'clusters' || raw === 'files') {
+    return raw;
+  }
+  throw new CliUsageError(`Invalid --detail "${raw}". Expected auto, clusters, or files.`);
+}
+
 export function parseCliArgs(argv: string[], cwd = process.cwd()): CliOptions {
   const opts: CliOptions = {
     targetPath: '.',
     svg: null,
     json: null,
+    mermaid: null,
+    badge: null,
+    sarif: null,
+    html: null,
     blastRadius: false,
     base: undefined,
     head: 'HEAD',
+    headExplicit: false,
     changed: undefined,
+    configPath: undefined,
     theme: 'auto',
+    detail: 'auto',
     out: undefined,
+    includeTests: undefined,
+    includeTypeCycles: false,
+    exclude: [],
     maxFiles: DEFAULT_MAX_FILES,
     maxCommits: DEFAULT_MAX_COMMITS,
     failOnCycles: false,
     failOnRisk: undefined,
+    failOnRules: false,
     quiet: false,
     help: false,
     version: false,
@@ -113,7 +154,11 @@ export function parseCliArgs(argv: string[], cwd = process.cwd()): CliOptions {
 
   let positionalSet = false;
 
-  const takeMandatoryValue = (flag: string, inlineVal: string | undefined, idx: number): { val: string; step: number } => {
+  const takeMandatoryValue = (
+    flag: string,
+    inlineVal: string | undefined,
+    idx: number,
+  ): { val: string; step: number } => {
     if (inlineVal !== undefined) {
       if (!inlineVal) throw new CliUsageError(`Missing value for ${flag}`);
       return { val: inlineVal, step: 0 };
@@ -123,6 +168,28 @@ export function parseCliArgs(argv: string[], cwd = process.cwd()): CliOptions {
       throw new CliUsageError(`Missing value for ${flag}`);
     }
     return { val: next, step: 1 };
+  };
+
+  const takeOptionalFile = (
+    flag: string,
+    defaultFilename: string,
+    allowStdoutDash: boolean,
+    inlineVal: string | undefined,
+    idx: number,
+  ): { val: string; step: number } => {
+    if (inlineVal !== undefined) {
+      if (!inlineVal) throw new CliUsageError(`Missing filename for ${flag}=`);
+      return { val: inlineVal, step: 0 };
+    }
+    const next = argv[idx + 1];
+    if (
+      next !== undefined &&
+      ((allowStdoutDash && next === '-') ||
+        (!next.startsWith('-') && !isExistingDirectory(next, cwd)))
+    ) {
+      return { val: next, step: 1 };
+    }
+    return { val: defaultFilename, step: 0 };
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -148,6 +215,22 @@ export function parseCliArgs(argv: string[], cwd = process.cwd()): CliOptions {
       opts.failOnCycles = true;
       continue;
     }
+    if (token === '--fail-on-rules') {
+      opts.failOnRules = true;
+      continue;
+    }
+    if (token === '--no-tests') {
+      opts.includeTests = false;
+      continue;
+    }
+    if (token === '--include-tests') {
+      opts.includeTests = true;
+      continue;
+    }
+    if (token === '--include-type-cycles') {
+      opts.includeTypeCycles = true;
+      continue;
+    }
 
     if (token.startsWith('--')) {
       const eqIdx = token.indexOf('=');
@@ -156,40 +239,39 @@ export function parseCliArgs(argv: string[], cwd = process.cwd()): CliOptions {
 
       switch (flag) {
         case '--svg': {
-          if (inlineVal !== undefined) {
-            if (!inlineVal) throw new CliUsageError('Missing filename for --svg=');
-            opts.svg = inlineVal;
-          } else {
-            const next = argv[i + 1];
-            if (
-              next !== undefined &&
-              !next.startsWith('-') &&
-              !isExistingDirectory(next, cwd)
-            ) {
-              opts.svg = next;
-              i++;
-            } else {
-              opts.svg = 'repoxray.svg';
-            }
-          }
+          const { val, step } = takeOptionalFile('--svg', 'repoxray.svg', false, inlineVal, i);
+          opts.svg = val;
+          i += step;
           break;
         }
         case '--json': {
-          if (inlineVal !== undefined) {
-            if (!inlineVal) throw new CliUsageError('Missing filename for --json=');
-            opts.json = inlineVal;
-          } else {
-            const next = argv[i + 1];
-            if (
-              next !== undefined &&
-              (next === '-' || (!next.startsWith('-') && !isExistingDirectory(next, cwd)))
-            ) {
-              opts.json = next;
-              i++;
-            } else {
-              opts.json = 'repoxray.json';
-            }
-          }
+          const { val, step } = takeOptionalFile('--json', 'repoxray.json', true, inlineVal, i);
+          opts.json = val;
+          i += step;
+          break;
+        }
+        case '--mermaid': {
+          const { val, step } = takeOptionalFile('--mermaid', 'repoxray.mmd', true, inlineVal, i);
+          opts.mermaid = val;
+          i += step;
+          break;
+        }
+        case '--badge': {
+          const { val, step } = takeOptionalFile('--badge', 'repoxray-badge.json', false, inlineVal, i);
+          opts.badge = val;
+          i += step;
+          break;
+        }
+        case '--sarif': {
+          const { val, step } = takeOptionalFile('--sarif', 'repoxray.sarif', false, inlineVal, i);
+          opts.sarif = val;
+          i += step;
+          break;
+        }
+        case '--html': {
+          const { val, step } = takeOptionalFile('--html', 'repoxray.html', false, inlineVal, i);
+          opts.html = val;
+          i += step;
           break;
         }
         case '--base': {
@@ -201,6 +283,13 @@ export function parseCliArgs(argv: string[], cwd = process.cwd()): CliOptions {
         case '--head': {
           const { val, step } = takeMandatoryValue('--head', inlineVal, i);
           opts.head = val;
+          opts.headExplicit = true;
+          i += step;
+          break;
+        }
+        case '--config': {
+          const { val, step } = takeMandatoryValue('--config', inlineVal, i);
+          opts.configPath = val;
           i += step;
           break;
         }
@@ -214,9 +303,25 @@ export function parseCliArgs(argv: string[], cwd = process.cwd()): CliOptions {
           i += step;
           break;
         }
+        case '--exclude': {
+          const { val, step } = takeMandatoryValue('--exclude', inlineVal, i);
+          const globs = val
+            .split(',')
+            .map((s) => s.trim())
+            .filter((s) => s.length > 0);
+          opts.exclude.push(...globs);
+          i += step;
+          break;
+        }
         case '--theme': {
           const { val, step } = takeMandatoryValue('--theme', inlineVal, i);
           opts.theme = parseTheme(val);
+          i += step;
+          break;
+        }
+        case '--detail': {
+          const { val, step } = takeMandatoryValue('--detail', inlineVal, i);
+          opts.detail = parseDetail(val);
           i += step;
           break;
         }
@@ -241,6 +346,8 @@ export function parseCliArgs(argv: string[], cwd = process.cwd()): CliOptions {
         case '--fail-on-risk': {
           const { val, step } = takeMandatoryValue('--fail-on-risk', inlineVal, i);
           opts.failOnRisk = parseRiskThreshold(val);
+          // Automatically enable blast-radius analysis so --fail-on-risk never silently no-ops
+          opts.blastRadius = true;
           i += step;
           break;
         }
@@ -268,34 +375,40 @@ export function parseCliArgs(argv: string[], cwd = process.cwd()): CliOptions {
       opts.out.endsWith('\\') ||
       isExistingDirectory(opts.out, cwd);
 
-    if (outLooksLikeDir) {
-      if (opts.svg !== null) {
-        opts.svg = path.join(opts.out, opts.svg);
-      }
-      if (opts.json !== null && opts.json !== '-') {
-        opts.json = path.join(opts.out, opts.json);
-      }
+    const activeOutputs = [
+      opts.svg !== null,
+      opts.json !== null,
+      opts.mermaid !== null,
+      opts.badge !== null,
+      opts.sarif !== null,
+      opts.html !== null,
+    ].filter(Boolean).length;
+
+    if (outLooksLikeDir || activeOutputs > 1) {
+      if (opts.svg !== null) opts.svg = path.join(opts.out, opts.svg);
+      if (opts.json !== null && opts.json !== '-') opts.json = path.join(opts.out, opts.json);
+      if (opts.mermaid !== null && opts.mermaid !== '-') opts.mermaid = path.join(opts.out, opts.mermaid);
+      if (opts.badge !== null) opts.badge = path.join(opts.out, opts.badge);
+      if (opts.sarif !== null) opts.sarif = path.join(opts.out, opts.sarif);
+      if (opts.html !== null) opts.html = path.join(opts.out, opts.html);
+    } else if (activeOutputs === 1) {
+      if (opts.svg !== null) opts.svg = opts.out;
+      else if (opts.json !== null) opts.json = opts.out;
+      else if (opts.mermaid !== null) opts.mermaid = opts.out;
+      else if (opts.badge !== null) opts.badge = opts.out;
+      else if (opts.sarif !== null) opts.sarif = opts.out;
+      else if (opts.html !== null) opts.html = opts.out;
     } else {
-      if (opts.svg !== null && opts.json === null) {
-        opts.svg = opts.out;
-      } else if (opts.json !== null && opts.svg === null) {
-        opts.json = opts.out;
-      } else if (opts.svg === null && opts.json === null) {
-        if (opts.out.toLowerCase().endsWith('.svg')) {
-          opts.svg = opts.out;
-        } else if (opts.out.toLowerCase().endsWith('.json')) {
-          opts.json = opts.out;
-        } else {
-          throw new CliUsageError(
-            '--out file path must end with .svg or .json when neither --svg nor --json is specified'
-          );
-        }
-      } else {
-        // Both --svg and --json with non-dir --out: treat --out as directory
-        opts.svg = path.join(opts.out, opts.svg!);
-        if (opts.json !== '-') {
-          opts.json = path.join(opts.out, opts.json!);
-        }
+      const lower = opts.out.toLowerCase();
+      if (lower.endsWith('.svg')) opts.svg = opts.out;
+      else if (lower.endsWith('.json')) opts.json = opts.out;
+      else if (lower.endsWith('.mmd') || lower.endsWith('.mermaid')) opts.mermaid = opts.out;
+      else if (lower.endsWith('.sarif')) opts.sarif = opts.out;
+      else if (lower.endsWith('.html')) opts.html = opts.out;
+      else {
+        throw new CliUsageError(
+          '--out file path must end with .svg, .json, .mmd, .sarif, or .html when no format flag is specified',
+        );
       }
     }
   }
@@ -310,22 +423,39 @@ export function getHelpText(): string {
     'Usage:',
     '  repoxray [path] [options]',
     '',
-    'Options:',
-    '  --svg [file]             Write adaptive Light/Dark README SVG card (default: repoxray.svg)',
-    '  --json [file]            Write full JSON report (default: repoxray.json, or - for stdout)',
-    '  --blast-radius           Compute PR/diff blast-radius & cycle delta',
-    '  --base <ref>             Base git ref for blast-radius diff (default: HEAD~1)',
-    '  --head <ref>             Head git ref for blast-radius diff (default: HEAD)',
-    '  --changed <csv>          Explicit comma-separated changed file paths',
-    '  --theme <auto|light|dark> SVG color theme mode (default: auto)',
-    '  --out <path>             Output file path or directory',
-    '  --max-files <n>          Maximum source files to scan (default: 15000)',
-    '  --max-commits <n>        Maximum git commits to inspect (default: 500)',
-    '  --fail-on-cycles         Exit 1 if cycles exist (or new cycles added in --blast-radius)',
-    '  --fail-on-risk <n>       Exit 1 if blast-radius riskScore >= n',
-    '  -q, --quiet              Suppress terminal summary',
-    '  -h, --help               Show this help message',
-    '  -v, --version            Show version',
+    'Output Formats:',
+    '  --svg [file]               Write landscape Camo-safe Light/Dark SVG card (default: repoxray.svg)',
+    '  --json [file]              Write full JSON report (default: repoxray.json, or - for stdout)',
+    '  --mermaid [file]           Write Mermaid flowchart (default: repoxray.mmd, or - for stdout)',
+    '  --badge [file]             Write Shields.io endpoint JSON badge (default: repoxray-badge.json)',
+    '  --sarif [file]             Write SARIF 2.1.0 report for cycles & rule violations (default: repoxray.sarif)',
+    '  --html [file]              Write single self-contained offline HTML report (default: repoxray.html)',
+    '  --theme <auto|light|dark>  SVG color theme mode (default: auto)',
+    '  --detail <auto|clusters|files> SVG & Mermaid grouping detail level (default: auto)',
+    '  --out <path>               Output file path or directory',
+    '',
+    'Analysis & Filtering:',
+    '  --config <file>            Path to .repoxray.json architectural boundary rules',
+    '  --no-tests                 Exclude test files from dependency graph & hero SVG',
+    '  --include-tests            Include test files (default: true)',
+    '  --include-type-cycles      Include type-only imports when computing dependency cycles',
+    '  --exclude <glob>           Exclude matching POSIX globs (repeatable or comma-separated)',
+    '  --blast-radius             Compute PR/diff blast-radius & cycle delta',
+    '  --base <ref>               Base git ref for blast-radius diff (default: HEAD~1)',
+    '  --head <ref>               Head git ref to analyze & diff (default: working tree / HEAD)',
+    '  --changed <csv>            Explicit comma-separated changed file paths',
+    '  --max-files <n>            Maximum source files to scan (default: 15000)',
+    '  --max-commits <n>          Maximum git commits to inspect (default: 500)',
+    '',
+    'CI Policy Gates:',
+    '  --fail-on-cycles           Exit 1 if runtime cycles exist (or new cycles added in --blast-radius)',
+    '  --fail-on-risk <n>         Auto-enables --blast-radius; exit 1 if riskScore >= n',
+    '  --fail-on-rules            Exit 1 if .repoxray.json architectural boundary rules are violated',
+    '',
+    'General:',
+    '  -q, --quiet                Suppress terminal summary',
+    '  -h, --help                 Show this help message',
+    '  -v, --version              Show version',
   ].join('\n');
 }
 
@@ -341,36 +471,141 @@ function readPackageVersion(): string {
   }
 }
 
+function shouldUseColor(explicit?: boolean): boolean {
+  if (explicit !== undefined) return explicit;
+  if (process.env.NO_COLOR !== undefined) return false;
+  if (process.env.FORCE_COLOR === '0') return false;
+  if (process.env.FORCE_COLOR && process.env.FORCE_COLOR !== '0') return true;
+  return Boolean(process.stdout.isTTY);
+}
+
+interface Palette {
+  bold: (s: string) => string;
+  dim: (s: string) => string;
+  red: (s: string) => string;
+  green: (s: string) => string;
+  yellow: (s: string) => string;
+  cyan: (s: string) => string;
+  magenta: (s: string) => string;
+}
+
+function makePalette(enabled: boolean): Palette {
+  if (!enabled) {
+    const id = (s: string) => s;
+    return { bold: id, dim: id, red: id, green: id, yellow: id, cyan: id, magenta: id };
+  }
+  const wrap = (code: string) => (s: string) => `\x1b[${code}m${s}\x1b[0m`;
+  return {
+    bold: wrap('1'),
+    dim: wrap('2'),
+    red: wrap('31'),
+    green: wrap('32'),
+    yellow: wrap('33'),
+    cyan: wrap('36'),
+    magenta: wrap('35'),
+  };
+}
+
+function colorGrade(grade: HealthGrade, p: Palette): string {
+  if (grade === 'A+' || grade === 'A' || grade === 'A-') return p.green(p.bold(grade));
+  if (grade === 'B+' || grade === 'B') return p.cyan(p.bold(grade));
+  if (grade === 'C') return p.yellow(p.bold(grade));
+  return p.red(p.bold(grade));
+}
+
+function formatLanguageBar(languages: Record<LanguageId, number>, totalFiles: number, p: Palette): string {
+  const entries = (Object.entries(languages) as Array<[LanguageId, number]>)
+    .filter(([, count]) => count > 0)
+    .sort((a, b) => b[1] - a[1]);
+  if (entries.length === 0 || totalFiles <= 0) return '';
+
+  const barWidth = 24;
+  let remaining = barWidth;
+  const barChunks: string[] = [];
+  const labelParts: string[] = [];
+  const colorByLang: Record<LanguageId, (s: string) => string> = {
+    typescript: p.cyan,
+    javascript: p.yellow,
+    python: p.green,
+    rust: p.red,
+    go: p.magenta,
+  };
+
+  entries.forEach(([lang, count], idx) => {
+    const pct = Math.round((count / totalFiles) * 100);
+    const segLen =
+      idx === entries.length - 1
+        ? Math.max(0, remaining)
+        : Math.max(1, Math.round((count / totalFiles) * barWidth));
+    const actual = Math.min(remaining, segLen);
+    remaining -= actual;
+    if (actual > 0) {
+      barChunks.push(colorByLang[lang]('█'.repeat(actual)));
+    }
+    labelParts.push(`${lang}:${count} (${pct}%)`);
+  });
+
+  return `[${barChunks.join('')}] ${labelParts.join(' · ')}`;
+}
+
+export interface WrittenArtifacts {
+  svgPath?: string;
+  jsonPath?: string;
+  mermaidPath?: string;
+  badgePath?: string;
+  sarifPath?: string;
+  htmlPath?: string;
+}
+
 export function formatTerminalSummary(
   report: RepoXrayReport,
   blast?: BlastRadiusReport,
-  artifacts: { svgPath?: string; jsonPath?: string } = {}
+  artifacts: WrittenArtifacts = {},
+  useColor?: boolean,
 ): string {
+  const p = makePalette(shouldUseColor(useColor));
   const lines: string[] = [];
   const s = report.summary;
 
-  lines.push(`RepoXray: ${report.repoName}`);
   lines.push(
-    `Files: ${s.totalFiles} | Code Lines: ${s.totalCodeLines} (LOC: ${s.totalLoc}) | Internal Edges: ${s.totalInternalEdges} | External Pkgs: ${s.totalExternalPackages}`
+    `${p.bold('RepoXray')}: ${p.cyan(report.repoName)}   Health: ${colorGrade(s.healthGrade, p)} ${p.dim(`(${s.healthScore}/100)`)}`,
   );
   lines.push(
-    `Cycles: ${s.cycleCount} (${s.filesInCycles} files) | Avg Complexity: ${s.avgComplexity.toFixed(2)} | Git History: ${report.hotspots.historyStatus} (${report.hotspots.totalCommitsAnalyzed} commits)`
+    `Files: ${p.bold(String(s.totalFiles))} | Code Lines: ${s.totalCodeLines.toLocaleString()} (LOC: ${s.totalLoc.toLocaleString()}) | Edges: ${s.totalInternalEdges} (${s.runtimeEdges} runtime, ${s.typeOnlyEdges} type) | External Pkgs: ${s.totalExternalPackages}`,
+  );
+  const cycleText =
+    s.cycleCount > 0
+      ? p.red(`${s.cycleCount} runtime (${s.filesInCycles} files)`)
+      : p.green('0 runtime');
+  const typeCycSuffix = s.typeOnlyCycleCount > 0 ? ` + ${s.typeOnlyCycleCount} type-only` : '';
+  lines.push(
+    `Cycles: ${cycleText}${typeCycSuffix} | Avg Complexity: ${s.avgComplexity.toFixed(2)} | Orphans: ${s.orphanCount} | Git: ${report.hotspots.historyStatus} (${report.hotspots.totalCommitsAnalyzed} commits)`,
   );
 
-  const langParts = Object.entries(s.languages)
-    .filter(([, count]) => count > 0)
-    .map(([lang, count]) => `${lang}:${count}`);
-  if (langParts.length > 0) {
-    lines.push(`Languages: ${langParts.join(', ')}`);
+  const langBar = formatLanguageBar(s.languages, s.totalFiles, p);
+  if (langBar) {
+    lines.push(`Languages: ${langBar}`);
   }
 
   if (report.truncated) {
-    lines.push('Warning: Repository file scan was truncated at max-files limit.');
+    lines.push(p.yellow('Warning: Repository file scan was truncated at max-files limit.'));
+  }
+
+  if (report.ruleViolations.length > 0) {
+    lines.push('');
+    lines.push(p.red(p.bold(`Rule Violations (${report.ruleViolations.length}):`)));
+    for (const v of report.ruleViolations.slice(0, 10)) {
+      const loc = v.from ? `${v.from}${v.line ? `:${v.line}` : ''}` : '.repoxray.json';
+      lines.push(`  - [${v.ruleId}] ${loc}: ${v.message}`);
+    }
+    if (report.ruleViolations.length > 10) {
+      lines.push(`  ... and ${report.ruleViolations.length - 10} more violation(s)`);
+    }
   }
 
   if (report.cycles.length > 0) {
     lines.push('');
-    lines.push('Dependency Cycles:');
+    lines.push(p.red(p.bold(`Runtime Dependency Cycles (${report.cycles.length}):`)));
     for (const cycle of report.cycles.slice(0, 10)) {
       lines.push(`  - [${cycle.id}] ${cycle.nodes.join(' <-> ')}`);
     }
@@ -379,43 +614,76 @@ export function formatTerminalSummary(
     }
   }
 
+  if (report.health.smells.length > 0) {
+    const nonCycleSmells = report.health.smells.filter(
+      (sm) => sm.category !== 'cycle' && sm.category !== 'rule',
+    );
+    if (nonCycleSmells.length > 0) {
+      lines.push('');
+      lines.push(p.yellow(p.bold('Top Architecture Smells:')));
+      for (const sm of nonCycleSmells.slice(0, 5)) {
+        const tag = sm.severity === 'error' ? p.red(`[${sm.category}]`) : p.yellow(`[${sm.category}]`);
+        lines.push(`  - ${tag} ${sm.message}${sm.files.length > 0 ? p.dim(` (${sm.files.slice(0, 2).join(', ')})`) : ''}`);
+      }
+    }
+  }
+
   if (report.hotspots.hotspots.length > 0) {
     lines.push('');
-    lines.push('Top Hotspots:');
+    lines.push(p.bold('Top Hotspots:'));
     for (const hs of report.hotspots.hotspots.slice(0, 5)) {
-      const bus = hs.busFactorRisk ? ` [BUS-FACTOR ${Math.round(hs.topAuthorShare * 100)}%]` : '';
+      const bus = hs.busFactorRisk
+        ? p.yellow(` [BUS-FACTOR ${Math.round(hs.topAuthorShare * 100)}%]`)
+        : '';
       lines.push(
-        `  - ${hs.path} (score ${hs.hotspotScore.toFixed(1)}, ${hs.commits} commits, churn ${hs.churn})${bus}`
+        `  - ${hs.path} (score ${hs.hotspotScore.toFixed(1)}, ${hs.commits} commits, churn ${hs.churn})${bus}`,
+      );
+    }
+  }
+
+  if (report.hotspots.coChanges.length > 0) {
+    lines.push('');
+    lines.push(p.bold('Top Co-Change Pairs:'));
+    for (const pair of report.hotspots.coChanges.slice(0, 4)) {
+      lines.push(
+        `  - ${pair.fileA} <-> ${pair.fileB} (${Math.round(pair.coupling * 100)}% coupling, ${pair.sharedCommits} shared commits)`,
       );
     }
   }
 
   if (blast) {
     lines.push('');
-    lines.push(`Blast Radius: ${blast.riskTier} (${blast.riskScore}/100)`);
+    const tierColor =
+      blast.riskTier === 'CRITICAL' || blast.riskTier === 'HIGH'
+        ? p.red
+        : blast.riskTier === 'MEDIUM'
+          ? p.yellow
+          : p.green;
+    lines.push(`Blast Radius: ${tierColor(`${blast.riskTier} (${blast.riskScore}/100)`)}`);
+    const strictlyTransitive = blast.transitiveDependents.filter((t) => t.distance >= 2).length;
     lines.push(
-      `  Changed: ${blast.changedFiles.length} | Direct Dependents: ${blast.directDependents.length} | Transitive: ${blast.transitiveDependents.length} | Total Impacted: ${blast.totalImpactedCount} (${blast.impactedRatioPercent}%)`
+      `  Changed: ${blast.changedFiles.length} | Direct Dependents: ${blast.directDependents.length} | Transitive (d>=2): ${strictlyTransitive} | Total Impacted: ${blast.totalImpactedCount} (${blast.impactedRatioPercent}%)`,
     );
     if (blast.cycleDelta) {
       lines.push(
-        `  Cycle Delta: +${blast.cycleDelta.added.length} added, -${blast.cycleDelta.resolved.length} resolved, ${blast.cycleDelta.persisting.length} persisting`
+        `  Cycle Delta: +${blast.cycleDelta.added.length} added, -${blast.cycleDelta.resolved.length} resolved, ${blast.cycleDelta.persisting.length} persisting`,
       );
     } else {
       lines.push('  Cycle Delta: unavailable (no resolvable base snapshot)');
     }
     if (blast.busFactorAlerts.length > 0) {
       lines.push(
-        `  Bus-Factor Alerts: ${blast.busFactorAlerts.map((b) => b.path).join(', ')}`
+        `  Bus-Factor Alerts: ${blast.busFactorAlerts.map((b) => b.path).join(', ')}`,
       );
     }
   }
 
-  if (artifacts.svgPath) {
-    lines.push(`SVG written to ${artifacts.svgPath}`);
-  }
-  if (artifacts.jsonPath) {
-    lines.push(`JSON written to ${artifacts.jsonPath}`);
-  }
+  if (artifacts.svgPath) lines.push(p.green(`SVG written to ${artifacts.svgPath}`));
+  if (artifacts.jsonPath) lines.push(p.green(`JSON written to ${artifacts.jsonPath}`));
+  if (artifacts.mermaidPath) lines.push(p.green(`Mermaid written to ${artifacts.mermaidPath}`));
+  if (artifacts.badgePath) lines.push(p.green(`Badge JSON written to ${artifacts.badgePath}`));
+  if (artifacts.sarifPath) lines.push(p.green(`SARIF written to ${artifacts.sarifPath}`));
+  if (artifacts.htmlPath) lines.push(p.green(`HTML report written to ${artifacts.htmlPath}`));
 
   return lines.join('\n');
 }
@@ -458,21 +726,80 @@ export function runCli(argv: string[] = process.argv.slice(2), io: CliIo = {}): 
     return 2;
   }
 
-  let walkRes;
+  // Load files either from explicit `--head <ref>` snapshot or local working tree
+  let inputFiles: FileInput[];
+  let scanTruncated = false;
+  if (opts.headExplicit) {
+    const headSnap = readRepoFilesAtRef(targetDir, opts.head, opts.maxFiles);
+    if (!headSnap.ok) {
+      stderr(
+        `Error reading repository at --head '${opts.head}': ${headSnap.reason ?? 'unresolvable git ref'}`,
+      );
+      return 2;
+    }
+    inputFiles = headSnap.files;
+    scanTruncated = headSnap.truncated;
+  } else {
+    try {
+      const walkRes = walkRepoFiles(targetDir, { maxFiles: opts.maxFiles });
+      inputFiles = walkRes.files;
+      scanTruncated = walkRes.truncated;
+    } catch (err) {
+      stderr(`Error scanning files: ${err instanceof Error ? err.message : String(err)}`);
+      return 2;
+    }
+  }
+
+  // Strictly validate explicit `--config` or root `.repoxray.json` so malformed config NEVER silently disables rules!
+  let parsedCfg: RepoXrayConfig | undefined;
   try {
-    walkRes = walkRepoFiles(targetDir, { maxFiles: opts.maxFiles });
+    if (opts.configPath) {
+      const absCfg = path.resolve(cwd, opts.configPath);
+      if (!fs.existsSync(absCfg) || !fs.statSync(absCfg).isFile()) {
+        stderr(`Error: Config file not found: ${opts.configPath}`);
+        return 2;
+      }
+      parsedCfg = parseRepoXrayConfigStrict(fs.readFileSync(absCfg, 'utf8'), opts.configPath);
+    } else {
+      const snapshotCfg = inputFiles.find((f) => f.path.toLowerCase() === '.repoxray.json');
+      if (snapshotCfg) {
+        parsedCfg = parseRepoXrayConfigStrict(snapshotCfg.content, snapshotCfg.path);
+      } else if (!opts.headExplicit) {
+        const diskCfg = path.join(targetDir, '.repoxray.json');
+        if (fs.existsSync(diskCfg) && fs.statSync(diskCfg).isFile()) {
+          parsedCfg = parseRepoXrayConfigStrict(fs.readFileSync(diskCfg, 'utf8'), '.repoxray.json');
+        }
+      }
+    }
   } catch (err) {
-    stderr(`Error scanning files: ${err instanceof Error ? err.message : String(err)}`);
+    const msg = err instanceof Error ? err.message : String(err);
+    stderr(`Error: ${msg}`);
     return 2;
   }
 
-  const gitRes = readGitHistory(targetDir, opts.maxCommits);
+  const gitRes = readGitHistory(targetDir, opts.maxCommits, opts.headExplicit ? opts.head : 'HEAD');
   const repoName = detectRepoName(targetDir);
 
-  const report = analyzeRepository(walkRes.files, gitRes.commits, {
+  const analysisOpts = {
     repoName,
-    truncated: walkRes.truncated,
-  });
+    truncated: scanTruncated,
+    ...(parsedCfg ? { config: parsedCfg } : {}),
+    ...(opts.includeTests !== undefined ? { includeTests: opts.includeTests } : {}),
+    ...(opts.includeTypeCycles ? { includeTypeCycles: true } : {}),
+    ...(opts.exclude.length > 0 ? { exclude: opts.exclude } : {}),
+  };
+
+  let report: RepoXrayReport;
+  try {
+    report = analyzeRepository(inputFiles, gitRes.commits, analysisOpts);
+  } catch (err) {
+    if (err instanceof RepoXrayConfigError) {
+      stderr(`Error: ${err.message}`);
+      return 2;
+    }
+    stderr(`Error analyzing repository: ${err instanceof Error ? err.message : String(err)}`);
+    return 2;
+  }
   report.hotspots.historyStatus = gitRes.historyStatus;
 
   let blast: BlastRadiusReport | undefined;
@@ -486,36 +813,63 @@ export function runCli(argv: string[] = process.argv.slice(2), io: CliIo = {}): 
       const diffRes = getChangedFiles(targetDir, effectiveBase, opts.head);
       if (diffRes.ok) {
         changedFiles = diffRes.files;
+      } else if (opts.failOnRisk !== undefined) {
+        stderr(
+          `Error: Cannot evaluate --fail-on-risk: ${diffRes.reason ?? 'unable to compute git diff'}. Supply --changed or a resolvable --base ref.`,
+        );
+        return 2;
       } else if (!opts.quiet) {
-        stderr(`Warning: ${diffRes.reason ?? 'Unable to compute git diff'}; treating changed files as empty.`);
+        stderr(
+          `Warning: ${diffRes.reason ?? 'Unable to compute git diff'}; treating changed files as empty.`,
+        );
       }
+    } else if (opts.failOnRisk !== undefined) {
+      stderr('Error: --fail-on-risk requires --changed or a resolvable --base git ref.');
+      return 2;
     }
 
     let baseReport: RepoXrayReport | undefined;
     if (effectiveBase !== undefined && isResolvableRef(targetDir, effectiveBase)) {
       const snap = readRepoFilesAtRef(targetDir, effectiveBase, opts.maxFiles);
       if (snap.ok) {
-        baseReport = analyzeRepository(snap.files, [], {
-          repoName,
-          truncated: snap.truncated,
-        });
+        try {
+          baseReport = analyzeRepository(snap.files, [], {
+            ...analysisOpts,
+            config: parsedCfg,
+            truncated: snap.truncated,
+          });
+        } catch {
+          // Ignore invalid historical .repoxray.json on base snapshot
+          baseReport = analyzeRepository(
+            snap.files.filter((f) => f.path.toLowerCase() !== '.repoxray.json'),
+            [],
+            { ...analysisOpts, config: undefined, truncated: snap.truncated },
+          );
+        }
       }
     }
 
     blast = computeBlastRadius(report, changedFiles, baseReport);
   }
 
-  const writtenArtifacts: { svgPath?: string; jsonPath?: string } = {};
+  const writtenArtifacts: WrittenArtifacts = {};
+  let cachedSvg: string | null = null;
+  const getSvg = (): string => {
+    if (cachedSvg === null) {
+      cachedSvg = renderArchitectureSvg(report, {
+        theme: opts.theme,
+        title: repoName,
+        detail: opts.detail,
+        highlightPaths: blast ? blast.changedFiles : undefined,
+      });
+    }
+    return cachedSvg;
+  };
 
   try {
     if (opts.svg !== null) {
       const svgOutPath = path.resolve(cwd, opts.svg);
-      const svgContent = renderArchitectureSvg(report, {
-        theme: opts.theme,
-        title: repoName,
-        highlightPaths: blast ? blast.changedFiles : undefined,
-      });
-      writeFileEnsuringDir(svgOutPath, svgContent);
+      writeFileEnsuringDir(svgOutPath, getSvg());
       writtenArtifacts.svgPath = opts.svg;
     }
 
@@ -530,13 +884,47 @@ export function runCli(argv: string[] = process.argv.slice(2), io: CliIo = {}): 
         writtenArtifacts.jsonPath = opts.json;
       }
     }
+
+    if (opts.mermaid !== null) {
+      const mmd = exportMermaidDiagram(report, { detail: opts.detail });
+      if (opts.mermaid === '-') {
+        stdout(mmd.trimEnd());
+      } else {
+        const mmdOutPath = path.resolve(cwd, opts.mermaid);
+        writeFileEnsuringDir(mmdOutPath, mmd);
+        writtenArtifacts.mermaidPath = opts.mermaid;
+      }
+    }
+
+    if (opts.badge !== null) {
+      const badgeOutPath = path.resolve(cwd, opts.badge);
+      const badgeJson = JSON.stringify(exportShieldsBadgeJson(report), null, 2) + '\n';
+      writeFileEnsuringDir(badgeOutPath, badgeJson);
+      writtenArtifacts.badgePath = opts.badge;
+    }
+
+    if (opts.sarif !== null) {
+      const sarifOutPath = path.resolve(cwd, opts.sarif);
+      const sarifJson =
+        JSON.stringify(exportSarifReport(report, readPackageVersion()), null, 2) + '\n';
+      writeFileEnsuringDir(sarifOutPath, sarifJson);
+      writtenArtifacts.sarifPath = opts.sarif;
+    }
+
+    if (opts.html !== null) {
+      const htmlOutPath = path.resolve(cwd, opts.html);
+      const htmlContent = exportStandaloneHtml(report, getSvg());
+      writeFileEnsuringDir(htmlOutPath, htmlContent);
+      writtenArtifacts.htmlPath = opts.html;
+    }
   } catch (err) {
     stderr(`Error writing output: ${err instanceof Error ? err.message : String(err)}`);
     return 2;
   }
 
-  if (!opts.quiet && opts.json !== '-') {
-    stdout(formatTerminalSummary(report, blast, writtenArtifacts));
+  const writingStdoutPayload = opts.json === '-' || opts.mermaid === '-';
+  if (!opts.quiet && !writingStdoutPayload) {
+    stdout(formatTerminalSummary(report, blast, writtenArtifacts, io.color));
   }
 
   // Evaluate policy gates
@@ -552,6 +940,14 @@ export function runCli(argv: string[] = process.argv.slice(2), io: CliIo = {}): 
   }
 
   if (opts.failOnRisk !== undefined && blast && blast.riskScore >= opts.failOnRisk) {
+    return 1;
+  }
+
+  const shouldFailOnRules = opts.failOnRules || Boolean(parsedCfg?.failOnRuleViolation);
+  if (
+    shouldFailOnRules &&
+    report.ruleViolations.some((v) => v.severity === 'error')
+  ) {
     return 1;
   }
 

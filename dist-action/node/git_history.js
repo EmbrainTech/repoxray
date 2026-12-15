@@ -4,6 +4,7 @@ import { DEFAULT_MAX_FILES, GitignoreMatcher, MAX_FILE_BYTES, isBinaryBuffer, is
 export const DEFAULT_MAX_COMMITS = 500;
 const GIT_TIMEOUT_MS = 30000;
 const GIT_MAX_BUFFER = 64 * 1024 * 1024;
+const GIT_CAT_FILE_BATCH_SIZE = 150;
 export function validateGitRef(ref) {
     const trimmed = ref.trim();
     if (!trimmed) {
@@ -133,16 +134,24 @@ export function parseGitLogNumstat(logOutput) {
     }
     return commits;
 }
-export function readGitHistory(cwd, maxCommits = DEFAULT_MAX_COMMITS) {
+export function readGitHistory(cwd, maxCommits = DEFAULT_MAX_COMMITS, ref = 'HEAD') {
     if (!isGitRepository(cwd)) {
         return { commits: [], historyStatus: 'unavailable' };
     }
-    if (!isResolvableRef(cwd, 'HEAD')) {
+    let safeRef;
+    try {
+        safeRef = validateGitRef(ref);
+    }
+    catch {
+        return { commits: [], historyStatus: 'unavailable' };
+    }
+    if (!isResolvableRef(cwd, safeRef)) {
         return { commits: [], historyStatus: 'unavailable' };
     }
     const safeLimit = Math.max(1, Math.floor(maxCommits));
     const logText = runGitText(cwd, [
         'log',
+        safeRef,
         '--relative',
         '-n',
         String(safeLimit),
@@ -239,41 +248,74 @@ function parseLsTreeEntries(buf) {
     }
     return entries;
 }
-function readBlobsBatch(cwd, shas) {
+export function readBlobsBatch(cwd, shas, chunkSize = GIT_CAT_FILE_BATCH_SIZE) {
     const result = new Map();
     if (shas.length === 0)
-        return result;
+        return { ok: true, blobs: result };
     const uniqueShas = Array.from(new Set(shas));
-    const input = uniqueShas.join('\n') + '\n';
-    const raw = runGitBuffer(cwd, ['cat-file', '--batch'], input);
-    if (!raw)
-        return result;
-    let offset = 0;
-    while (offset < raw.length) {
-        const nlIdx = raw.indexOf(0x0a, offset);
-        if (nlIdx < 0)
-            break;
-        const header = raw.subarray(offset, nlIdx).toString('utf8').trim();
-        offset = nlIdx + 1;
-        if (!header)
-            continue;
-        if (header.endsWith(' missing'))
-            continue;
-        const parts = header.split(' ');
-        if (parts.length < 3)
-            continue;
-        const sha = parts[0];
-        const size = Number.parseInt(parts[2], 10);
-        if (!Number.isFinite(size) || size < 0 || offset + size > raw.length)
-            break;
-        const contentBuf = raw.subarray(offset, offset + size);
-        result.set(sha, contentBuf);
-        offset += size;
-        if (offset < raw.length && raw[offset] === 0x0a) {
-            offset += 1;
+    const step = Math.max(1, Math.floor(chunkSize));
+    for (let start = 0; start < uniqueShas.length; start += step) {
+        const chunk = uniqueShas.slice(start, start + step);
+        const input = chunk.join('\n') + '\n';
+        const raw = runGitBuffer(cwd, ['cat-file', '--batch'], input);
+        if (raw === null) {
+            return {
+                ok: false,
+                blobs: result,
+                reason: `git cat-file --batch failed on chunk ${Math.floor(start / step) + 1} (${chunk.length} blobs)`,
+            };
+        }
+        let offset = 0;
+        let parsedInChunk = 0;
+        while (offset < raw.length) {
+            const nlIdx = raw.indexOf(0x0a, offset);
+            if (nlIdx < 0)
+                break;
+            const header = raw.subarray(offset, nlIdx).toString('utf8').trim();
+            offset = nlIdx + 1;
+            if (!header)
+                continue;
+            if (header.endsWith(' missing')) {
+                return {
+                    ok: false,
+                    blobs: result,
+                    reason: `git cat-file reported missing object: ${header}`,
+                };
+            }
+            const parts = header.split(' ');
+            if (parts.length < 3) {
+                return {
+                    ok: false,
+                    blobs: result,
+                    reason: `Malformed git cat-file header: ${header}`,
+                };
+            }
+            const sha = parts[0];
+            const size = Number.parseInt(parts[2], 10);
+            if (!Number.isFinite(size) || size < 0 || offset + size > raw.length) {
+                return {
+                    ok: false,
+                    blobs: result,
+                    reason: `Truncated git cat-file payload for blob ${sha}`,
+                };
+            }
+            const contentBuf = raw.subarray(offset, offset + size);
+            result.set(sha, contentBuf);
+            parsedInChunk++;
+            offset += size;
+            if (offset < raw.length && raw[offset] === 0x0a) {
+                offset += 1;
+            }
+        }
+        if (parsedInChunk < chunk.length) {
+            return {
+                ok: false,
+                blobs: result,
+                reason: `git cat-file returned ${parsedInChunk}/${chunk.length} blobs in chunk`,
+            };
         }
     }
-    return result;
+    return { ok: true, blobs: result };
 }
 export function readRepoFilesAtRef(cwd, ref, maxFiles = DEFAULT_MAX_FILES) {
     if (!isGitRepository(cwd)) {
@@ -313,9 +355,17 @@ export function readRepoFilesAtRef(cwd, ref, maxFiles = DEFAULT_MAX_FILES) {
     const gitignoreEntries = allEntries.filter((e) => e.path === '.gitignore' || e.path.endsWith('/.gitignore'));
     const matcher = new GitignoreMatcher();
     if (gitignoreEntries.length > 0) {
-        const giBlobs = readBlobsBatch(cwd, gitignoreEntries.map((e) => e.sha));
+        const giBlobsRes = readBlobsBatch(cwd, gitignoreEntries.map((e) => e.sha));
+        if (!giBlobsRes.ok) {
+            return {
+                ok: false,
+                files: [],
+                truncated: false,
+                reason: giBlobsRes.reason ?? `Failed to read .gitignore blobs at '${safeRef}'`,
+            };
+        }
         for (const gi of gitignoreEntries) {
-            const buf = giBlobs.get(gi.sha);
+            const buf = giBlobsRes.blobs.get(gi.sha);
             if (!buf || isBinaryBuffer(buf))
                 continue;
             const baseDir = gi.path.includes('/') ? gi.path.slice(0, gi.path.lastIndexOf('/')) : '';
@@ -356,10 +406,18 @@ export function readRepoFilesAtRef(cwd, ref, maxFiles = DEFAULT_MAX_FILES) {
         }
     }
     const selected = [...selectedConfigs, ...selectedSources].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
-    const blobs = readBlobsBatch(cwd, selected.map((e) => e.sha));
+    const blobsRes = readBlobsBatch(cwd, selected.map((e) => e.sha));
+    if (!blobsRes.ok) {
+        return {
+            ok: false,
+            files: [],
+            truncated: false,
+            reason: blobsRes.reason ?? `Failed to read git blobs at '${safeRef}'`,
+        };
+    }
     const files = [];
     for (const entry of selected) {
-        const buf = blobs.get(entry.sha);
+        const buf = blobsRes.blobs.get(entry.sha);
         if (!buf || isBinaryBuffer(buf))
             continue;
         files.push({

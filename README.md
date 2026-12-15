@@ -2,13 +2,13 @@
 
 # repoxray
 
-**Zero-AI, deterministic 5-language architecture X-ray, circular dependency & Git hotspot analyzer, Camo-safe adaptive README SVG card, PR blast-radius Action, and zero-install browser explorer.**
+**Zero-AI, zero-dependency 5-language architecture X-ray: deterministic Health Grade, runtime vs type-only cycle detection, `.repoxray.json` boundary enforcement, Camo-safe landscape README SVG card, Mermaid PR blast-radius Action, SARIF 2.1.0, and 1-click live browser explorer.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](package.json)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22-339933.svg)](package.json)
 [![Languages](https://img.shields.io/badge/languages-TS%20%7C%20JS%20%7C%20Python%20%7C%20Rust%20%7C%20Go-orange.svg)](#5-language-static-engine)
-[![Live Explorer](https://img.shields.io/badge/Live%20Explorer-GitHub%20Pages-black.svg)](https://embraintech.github.io/repoxray/)
+[![Live Explorer](https://img.shields.io/badge/Live%20Explorer-1--Click%20OSS%20Presets-black.svg)](https://embraintech.github.io/repoxray/)
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
@@ -16,56 +16,51 @@
 
 ---
 
-> **Try it in your browser with zero install:** [**Open RepoXray Live Explorer**](https://embraintech.github.io/repoxray/) — paste any public `https://github.com/owner/repo` URL and inspect its dependency graph, cycles, hotspots, and interactive "What-if Blast Radius" entirely client-side.
+> **Try it in 1 click (zero install, zero API wait):** [**Open RepoXray Live Explorer**](https://embraintech.github.io/repoxray/) — explore real pre-computed snapshots of [**honojs/hono**](https://embraintech.github.io/repoxray/?preset=hono), [**pallets/flask**](https://embraintech.github.io/repoxray/?preset=flask), [**BurntSushi/ripgrep**](https://embraintech.github.io/repoxray/?preset=ripgrep), and [**gin-gonic/gin**](https://embraintech.github.io/repoxray/?preset=gin), or paste any public `https://github.com/owner/repo` URL to inspect modules, clusters, hotspots, and multi-file Shift+Click blast radius entirely client-side.
 
 <div align="center">
-  <img src="./assets/repoxray.svg" alt="repoxray self-architecture dependency diagram (adaptive light/dark SVG)" width="100%" />
+  <img src="./assets/repoxray.svg" alt="repoxray self-architecture dependency diagram (adaptive light/dark landscape SVG)" width="100%" />
   <br />
-  <sub>Generated deterministically by <code>npx repoxray . --svg assets/repoxray.svg</code> — automatically adapts to your GitHub Light/Dark theme without JavaScript.</sub>
+  <sub>Generated deterministically by <code>npx repoxray . --no-tests --svg assets/repoxray.svg</code> — landscape Camo-safe SVG with Health Grade pill & stacked language bar that auto-adapts to GitHub Light/Dark mode with zero JavaScript.</sub>
 </div>
+
+---
+
+## Real Open-Source Benchmarks
+
+Measured locally on real cloned repositories (`Node.js v24`, single-process cold CLI execution `node dist/cli.js <repo> --no-tests --json - --quiet`, zero cache, zero runtime dependencies) — every number below matches its linked 1-click Live Explorer preset verbatim (`truncated: false`, 100% of production nodes and edges intact):
+
+| Repository | Language | Files (`--no-tests`) | Edges (Runtime / Type-Only) | Runtime Cycles (Type-Only) | Health Grade | Wall-Clock Time |
+| :--- | :--- | ---: | ---: | :--- | :---: | ---: |
+| [**honojs/hono**](https://embraintech.github.io/repoxray/?preset=hono) | TypeScript | 265 | 728 (394 / 334) | 4 cycles / 10 files (+4 type-only) | **C (53/100)** | ~615 ms |
+| [**pallets/flask**](https://embraintech.github.io/repoxray/?preset=flask) | Python | 35 | 203 (173 / 30 `TYPE_CHECKING`) | 2 cycles / 13 files (+1 type-only) | **D (42/100)** | ~610 ms |
+| [**BurntSushi/ripgrep**](https://embraintech.github.io/repoxray/?preset=ripgrep) | Rust | 88 | 221 (221 / 0) | 5 cycles / 27 files (0 type-only) | **D (43/100)** | ~552 ms |
+| [**gin-gonic/gin**](https://embraintech.github.io/repoxray/?preset=gin) | Go | 59 | 20 canonical package links | 0 cycles (0 type-only) | **A (91/100)** | ~496 ms |
+| [**EmbrainTech/repoxray**](https://embraintech.github.io/repoxray/?preset=repoxray) | TypeScript | 28 | 90 (61 / 29) | 0 cycles (0 type-only) | **A+ (100/100)** | ~565 ms |
+
+> **Why runtime vs type-only separation matters:** On `honojs/hono`, separating `import type` / inline `import { type Foo }` cut false-positive runtime cycle membership from 29 files down to 10 across 334 type-only edges. On `pallets/flask`, detecting `if TYPE_CHECKING:` / `if t.TYPE_CHECKING:` blocks separated 30 type-checking edges and eliminated 9 false-positive runtime cycle files. On `gin-gonic/gin`, canonical Go package linking reduced quadratic $N \times M$ package noise down to 20 clean canonical package edges while preserving full Go package cycle detection and same-package blast-radius propagation.
 
 ---
 
 ## Why `repoxray`?
 
-Most codebase visualizers today either pack text for LLMs (no graph), hallucinate architecture diagrams via AI prompts (non-deterministic), or only understand JS/TS and demand Graphviz + heavy dependency trees.
-
-`repoxray` takes the opposite approach:
-
-1. **Zero AI, 100% Deterministic Truth** — Every edge, cycle, hotspot, and blast-radius score comes from clean-room state-machine lexical parsers, cross-file resolvers, iterative Tarjan SCCs, and Git history. Run it twice, get byte-identical graphs.
-2. **Zero Runtime Dependencies (`"dependencies": {}`)** — Pure TypeScript compiled straight to Node ESM and native browser ESM (`<script type="module">`) with zero `tree-sitter`, zero `d3`, zero `graphviz`, and zero `@actions/core`.
-3. **Structural × Evolutionary Risk Fusion** — Static coupling alone lies about risk. `repoxray` fuses import fan-in/fan-out and SCC cycles with Git churn, recency decay, co-change coupling, and single-author bus-factor risk (`commits >= 3 && topAuthorShare >= 0.8`) into a deterministic `0–100` Blast-Radius Risk Score.
-4. **Camo-Safe Adaptive README SVG** — Renders a layered condensation-DAG card using CSS `@media (prefers-color-scheme: dark)` inside inline `<style>` with **zero `<script>`**, **zero `<foreignObject>`**, and **zero presentation `fill`/`stroke` attributes**—so it survives GitHub's `camo.githubusercontent.com` proxy and switches seamlessly between GitHub Light and Dark modes.
-5. **Rate-Limit-Proof Browser Explorer** — Fetches repo tree metadata in at most 3 `api.github.com` calls and downloads source files concurrently via `raw.githubusercontent.com`, bypassing the 60 req/hr unauthenticated REST API wall.
+1. **Zero AI, 100% Deterministic Truth** — Every edge, runtime cycle, Architecture Health Grade (`A+`–`F`), boundary rule violation, hotspot, and blast-radius score comes from clean-room character state-machine parsers, cross-file resolvers, iterative Tarjan SCCs, and Git history.
+2. **Zero Runtime Dependencies (`"dependencies": {}`)** — Pure TypeScript compiled straight to Node ESM, GitHub Action (`dist-action/`), and native browser ESM (`<script type="module">`) with zero `tree-sitter`, zero `d3`, zero `graphviz`, and zero `@actions/core`.
+3. **Architecture Health Grade + `.repoxray.json` Boundary Rules** — Deterministic `0–100` score across runtime cycles, coupling hubs, hotspot×complexity risk, bus-factor exposure, orphan ratio, and hidden co-change coupling—plus declarative `forbid`, `allowOnly`, `exclude`, `maxCycles`, and `maxFileComplexity` CI gates with **SARIF 2.1.0** output.
+4. **Camo-Safe Landscape README SVG Card** — Auto-clusters repositories with `> 16` modules into a clean `1120px` landscape executive card featuring a Health Grade pill, stacked GitHub language bar, port-spread arrows, and side-channel edge routing—pure `<style>` + `@media (prefers-color-scheme: dark)` with zero `<script>` and zero `<foreignObject>`.
+5. **Visual Mermaid PR Reviewer & Instant Browser Explorer** — Sticky PR comments embed a native GitHub Mermaid blast-radius map, Health Grade, rule violations, and hidden co-change reminders. The zero-install browser SPA supports Cluster ↔ File toggle, SVG minimap, animated cycle edges, Shift+Click multi-file PR blast simulation, and 1-click Copy MD / SVG / Mermaid / Share links.
 
 ---
 
 ## 5-Language Static Engine
 
-`repoxray` ships clean-room character-level state-machine lexers and nearest-ancestor config resolvers for five languages—stripping comments, multiline strings, raw strings, and regex literals so dead code or docstrings never create phantom edges:
-
 | Language | Extensions | Import & Module Resolution | Edge-Case Hardening |
 | :--- | :--- | :--- | :--- |
-| **TypeScript** | `.ts`, `.tsx`, `.mts`, `.cts` | ESM `import`/`export ... from`, dynamic `import()`, CJS `require()`, `import type` | JSONC `tsconfig.json` (`extends`, `baseUrl`, `paths` wildcards), NodeNext `.js` → `.ts` mapping, barrel `index.*` resolution |
-| **JavaScript** | `.js`, `.jsx`, `.mjs`, `.cjs` | ESM static & dynamic imports, CommonJS `require()`, re-exports | Template `${...}` interpolation & regex-vs-division lexical disambiguation |
-| **Python** | `.py` | `import pkg.mod`, `from . import sub`, `from ..core import x` | Leading-dot relative imports, `src/` layout (`pyproject.toml`), `__init__.py` package fallback, multiline `(...)` imports |
-| **Rust** | `.rs` | `mod foo;`, `use crate::`, `use super::`, `use self::` | Nested `{a, b::{c, d}}` expansion, nested `/* /* */ */` comments, `r#"..."#` raw strings, lifetime (`'a`) vs char-literal (`'a'`) disambiguation, `#[cfg(test)] mod tests` isolation |
-| **Go** | `.go` | `import "mod/pkg/..."`, aliased & grouped `import (...)` | `go.mod` `module` & `replace` directives, backtick raw strings, directory-level package resolution + same-package blast-radius propagation without fake intra-package cycles |
-
----
-
-## How `repoxray` Compares
-
-| Capability | `repoxray` | Repomix | Madge | Dependency-cruiser | Git-Diagram |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **Deterministic (Zero AI / Zero Hallucination)** | Yes | Yes | Yes | Yes | No (LLM) |
-| **Zero Runtime Dependencies** | **0 deps** | Many | Many + Graphviz | Many + Graphviz | Server + LLM API |
-| **5 Languages (TS, JS, Python, Rust, Go)** | Yes | Text only | JS/TS only | JS/TS only | Prompt-based |
-| **Iterative Tarjan SCC Cycle Detection** | Yes | No | JS/TS only | JS/TS only | No |
-| **Git Churn, Co-Change & Bus-Factor Fusion** | Yes | No | No | No | No |
-| **Camo-Safe Light/Dark README SVG Card** | Yes | No | Graphviz SVG | Graphviz SVG | No |
-| **Sticky PR Blast-Radius Action + Cycle Delta** | Yes | No | No | Manual CI | No |
-| **Zero-Install Browser URL Explorer** | Yes | No | No | No | Server-backed |
+| **TypeScript** | `.ts`, `.tsx`, `.mts`, `.cts` | ESM `import`/`export`, `import type`, inline `import { type A }`, dynamic `import('./x', { with: ... })`, CJS `require()` | JSONC `tsconfig.json` (`extends`, TS 5.5 `${configDir}`, `baseUrl`, `paths`), `package.json` `"exports"` & `"imports"` (`#subpath`), fixture shadowing protection, `.js` → `.ts` remap |
+| **JavaScript** | `.js`, `.jsx`, `.mjs`, `.cjs` | ESM static/dynamic imports, CJS `require()`, re-exports | Template `${...}` interpolation & regex-vs-division lexical disambiguation |
+| **Python** | `.py`, `.pyi`, `.pyw` | `import pkg.mod`, `from . import sub`, `from ..core import x` | `if TYPE_CHECKING:` / `typing.TYPE_CHECKING` / `t.TYPE_CHECKING` type-only separation, `pyproject.toml` `src/` layout, `__init__.py` fallback, multiline `(...)` |
+| **Rust** | `.rs` | `mod foo;`, `use crate::`, `use super::`, `use self::` | Rust 2024 `use<'a>` precise capturing guard, `#[cfg(test)]` on both `mod` & `use`, `#[path = "..."]`, `[lib] name`/`path`, nested `/* /* */ */`, `r#"..."#`, lifetime `'a` vs char `'a'` |
+| **Go** | `.go` | `import "mod/pkg/..."`, aliased & grouped `import (...)` | `go.mod` `module` & `replace`, `go.work` multi-module workspaces, canonical package linking (no $N \times M$ edge explosion) + same-package blast-radius propagation |
 
 ---
 
@@ -74,61 +69,126 @@ Most codebase visualizers today either pack text for LLMs (no graph), hallucinat
 Run directly with `npx` (requires Node.js `>= 22`, zero install needed):
 
 ```bash
-# Print architecture summary + top cycles & hotspots in terminal
+# Colored terminal architecture summary, Health Grade, language bar, smells & hotspots
 npx repoxray
 
-# Generate a Camo-safe Light/Dark README SVG card + full JSON report
-npx repoxray . --svg assets/repoxray.svg --json repoxray.json
+# Generate a landscape Camo-safe README SVG card (excluding tests) + Shields badge JSON
+npx repoxray . --no-tests --svg assets/repoxray.svg --badge assets/repoxray-badge.json
 
-# Compute PR/commit blast radius between two refs and fail CI if cycles exist
-npx repoxray . --blast-radius --base main --head HEAD --fail-on-cycles
+# Export Mermaid diagram, SARIF 2.1.0 (for GitHub Code Scanning), and offline HTML report
+npx repoxray . --mermaid arch.mmd --sarif repoxray.sarif --html repoxray.html
 
-# Fail CI if Blast-Radius Risk Score reaches 75+ (CRITICAL)
-npx repoxray . --blast-radius --changed src/core/graph.ts,src/core/resolver.ts --fail-on-risk 75
+# Compute PR/commit blast radius and enforce cycles, risk & .repoxray.json rules in CI
+npx repoxray . --blast-radius --base main --head HEAD --fail-on-cycles --fail-on-rules --fail-on-risk 75
+```
+
+### `.repoxray.json` Architectural Boundary Rules
+
+Drop a `.repoxray.json` at your repository root to enforce architectural layers deterministically in CLI, Action, and SARIF output:
+
+```json
+{
+  "includeTests": false,
+  "exclude": ["src/generated/**"],
+  "maxCycles": 0,
+  "maxFileComplexity": 60,
+  "failOnRuleViolation": true,
+  "forbid": [
+    {
+      "name": "no-ui-in-core",
+      "from": "src/core/**",
+      "to": "src/browser/**",
+      "reason": "Core engine must remain runtime-agnostic"
+    }
+  ],
+  "allowOnly": [
+    {
+      "name": "core-self-contained",
+      "from": "src/core/**",
+      "allow": ["src/core/**"]
+    }
+  ]
+}
 ```
 
 ### CLI Reference
 
-```text
-Usage: repoxray [path] [options]
-```
-
 | Flag | Description | Default |
 | :--- | :--- | :--- |
-| `--svg [file]` | Write adaptive Light/Dark SVG card (`repoxray.svg` if no filename follows) | — |
-| `--json [file]` | Write full JSON report (`repoxray.json` when bare flag, or `-` for stdout) | — |
-| `--blast-radius` | Compute transitive blast radius, hotspot exposure, and cycle delta | `false` |
-| `--base <ref>` | Base Git ref for diff & `cycleDelta` snapshot | `HEAD~1` |
-| `--head <ref>` | Head Git ref for diff | `HEAD` |
+| `--svg [file]` | Landscape Camo-safe adaptive Light/Dark SVG card (`repoxray.svg`) | — |
+| `--json [file]` | Full JSON report (`repoxray.json`, or `-` for stdout) | — |
+| `--mermaid [file]` | Mermaid flowchart (`repoxray.mmd`, or `-` for stdout) | — |
+| `--badge [file]` | Shields.io endpoint JSON (`repoxray-badge.json`) | — |
+| `--sarif [file]` | SARIF 2.1.0 diagnostics for cycles & rule violations (`repoxray.sarif`) | — |
+| `--html [file]` | Single self-contained offline interactive HTML report (`repoxray.html`) | — |
+| `--config <file>` | Explicit `.repoxray.json` boundary config (malformed config exits `2`) | auto |
+| `--no-tests` / `--include-tests` | Omit or include test files in graph & hero SVG | `true` |
+| `--include-type-cycles` | Include type-only edges in primary cycles | `false` |
+| `--exclude <glob>` | Exclude matching POSIX globs (repeatable or comma-separated) | — |
+| `--detail <auto\|clusters\|files>` | SVG & Mermaid grouping detail level | `auto` |
+| `--theme <auto\|light\|dark>` | SVG color theme mode | `auto` |
+| `--blast-radius` | Compute transitive blast radius (including deleted modules from `--base`) | `false` |
+| `--base <ref>` / `--head <ref>` | Base & head Git refs (explicit `--head` analyzes files directly at that ref) | `HEAD~1` / tree |
 | `--changed <csv>` | Explicit comma-separated changed file paths | — |
-| `--theme <mode>` | SVG theme mode: `auto` (prefers-color-scheme), `light`, or `dark` | `auto` |
+| `--fail-on-cycles` | Exit `1` if runtime cycles exist (or new cycles added in PR mode) | `false` |
+| `--fail-on-rules` | Exit `1` if `.repoxray.json` error boundary rules are violated | `false` |
+| `--fail-on-risk <n>` | Auto-enables `--blast-radius`; exit `1` if `riskScore >= n` | — |
 | `--out <path>` | Output file path or directory | — |
-| `--max-files <n>` | Maximum files scanned (files `> 1 MB` are skipped) | `15000` |
-| `--max-commits <n>` | Maximum Git commits analyzed for hotspots & co-change | `500` |
-| `--fail-on-cycles` | Exit `1` if cycles exist (or new cycles added in `--blast-radius` mode) | `false` |
-| `--fail-on-risk <n>` | Exit `1` if blast-radius `riskScore >= n` | — |
-| `--quiet` | Suppress terminal summary output | `false` |
-| `-h, --help` | Show CLI help | — |
-| `-v, --version` | Show CLI version | — |
-
-**Exit codes:** `0` = success, `1` = policy gate failed (`--fail-on-cycles` / `--fail-on-risk`), `2` = CLI usage or I/O error.
-
-> **Tip:** Place `[path]` before flags (or use `--svg=file.svg` / `--json=out.json`). Optional-value flags (`--svg`, `--json`) automatically avoid consuming an existing directory path as an output filename.
+| `--max-files <n>` / `--max-commits <n>` | File & commit scan limits | `15000` / `500` |
+| `-q, --quiet` | Suppress terminal summary (`NO_COLOR` also honored) | `false` |
 
 ---
 
-## PR Blast-Radius GitHub Action
+## 30-Second Auto-Updating README SVG + Health Badge Workflow
 
-Add an idempotent sticky PR comment (`<!-- repoxray-blast-radius -->`) reporting **Risk Score & Tier**, **Cycle Delta** (`+N added / -M resolved`), **Transitive Blast Radius**, and **Bus-Factor Warnings**—with zero `npm install` overhead (powered by prebuilt `dist-action/`):
+Keep your repository's README architecture card and Shields.io Health Grade badge automatically fresh on every push to `main`:
 
 ```yaml
-# .github/workflows/repoxray.yml
-name: Architecture Blast Radius
+# .github/workflows/repoxray-readme.yml
+name: Update Architecture X-Ray
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
 
+jobs:
+  update-xray:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npx repoxray . --no-tests --svg assets/repoxray.svg --badge assets/repoxray-badge.json
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add assets/repoxray.svg assets/repoxray-badge.json
+          git diff --cached --quiet || git commit -m "chore: refresh architecture X-ray card"
+          git push
+```
+
+Then embed your live Health Badge in `README.md`:
+
+```markdown
+![Architecture Health](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/<owner>/<repo>/main/assets/repoxray-badge.json)
+```
+
+---
+
+## Visual PR Blast-Radius GitHub Action
+
+Upserts one idempotent sticky PR comment (`<!-- repoxray-blast-radius -->`) with an embedded **GitHub-native Mermaid blast-radius graph**, **Health Grade**, **Cycle Delta**, **`.repoxray.json` rule violations**, **Hidden Co-Change reminders**, and **Bus-Factor warnings**—zero `npm install` overhead via prebuilt `dist-action/`:
+
+```yaml
+# .github/workflows/repoxray-pr.yml
+name: Architecture Blast Radius
 on:
   pull_request:
     types: [opened, synchronize, reopened]
-
 permissions:
   contents: read
   pull-requests: write
@@ -139,104 +199,47 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # enables full hotspot & cycle-delta history (gracefully degrades on shallow clones)
-
-      - name: Run RepoXray Blast Radius
-        uses: EmbrainTech/repoxray@v1
+          fetch-depth: 0
+      - uses: EmbrainTech/repoxray@v1
         with:
           fail-on-cycles: 'false'
+          fail-on-rules: 'true'
           fail-on-risk: '80'
           comment-pr: 'true'
           theme: 'auto'
 ```
 
-<details>
-<summary>Action Inputs & Outputs Reference</summary>
-
-| Input | Default | Description |
-| :--- | :--- | :--- |
-| `base-ref` | PR base SHA / `HEAD~1` | Base Git ref for comparison |
-| `head-ref` | PR head SHA / `HEAD` | Head Git ref for comparison |
-| `github-token` | `${{ github.token }}` | Token for sticky PR comment upsert (gracefully warns on `403` fork PRs) |
-| `fail-on-cycles` | `'false'` | Fail step if cycles are present or introduced |
-| `fail-on-risk` | `'101'` | Fail step if `risk-score >= fail-on-risk` |
-| `comment-pr` | `'true'` | Upsert sticky `<!-- repoxray-blast-radius -->` PR comment |
-| `theme` | `'auto'` | SVG theme (`auto` / `light` / `dark`) |
-| `max-files` | `'15000'` | Max files to scan |
-| `max-commits` | `'500'` | Max Git commits for hotspot scoring |
-
-**Outputs:** `risk-score`, `risk-tier`, `cycle-count`, `cycle-delta`, `affected-count`, `svg-path`, `json-path`.
-
-</details>
+**Outputs:** `risk-score`, `risk-tier`, `health-score`, `health-grade`, `cycle-count`, `cycle-delta`, `rule-violations`, `affected-count`, `svg-path`, `json-path`.
 
 ---
 
-## Browser Live Explorer (Zero Server, Zero Install)
-
-Open [**https://embraintech.github.io/repoxray/**](https://embraintech.github.io/repoxray/):
-
-- **Public GitHub URLs**: Paste `https://github.com/owner/repo` (even deep branch URLs like `/tree/feat/v2`). Fetches recursive tree via `api.github.com` and downloads files concurrently from `raw.githubusercontent.com` (≤ 3 REST API calls total).
-- **Private / Large Repos (Optional PAT)**: Fetches raw blobs via `api.github.com/repos/{owner}/{repo}/git/blobs/{sha}` without ever sending `Authorization` headers to `raw.githubusercontent.com`.
-- **Interactive X-Ray**: Pan/zoom graph viewport, click any module to simulate its **"What-if Blast Radius"**, toggle cycle-only view, filter by language, inspect hotspots/bus-factor warnings, or drop a local `repoxray.json` offline.
-
----
-
-## Deterministic Blast-Radius Risk Formula
-
-Every blast-radius report produces a reproducible `0–100` score across four weighted signals:
-
-```text
-reachScore     (max 45) = min(45, (impactedRatioPercent / 100) * 60 + min(20, transitiveDependents.length * 1.5))
-hotspotScore   (max 25) = min(25, sum(touchedHotspots, h => h.hotspotScore * 0.25))
-cycleScore     (max 20) = min(20, (addedCycles * 10) + (touchedCycleFiles * 4))
-busFactorScore (max 10) = min(10, busFactorAlerts.length * 5)
-
-riskScore = round(min(100, reachScore + hotspotScore + cycleScore + busFactorScore))
-```
-
-| Score | Tier | Meaning |
-| :--- | :--- | :--- |
-| `0 – 24` | `LOW` | Isolated change with minimal downstream reach |
-| `25 – 49` | `MEDIUM` | Moderate fan-out or touches active files |
-| `50 – 74` | `HIGH` | Broad transitive impact, hotspot churn, or cycle exposure |
-| `75 – 100` | `CRITICAL` | Systemic blast radius, new cycles, or bus-factor concentration |
-
----
-
-## Architecture
-
-`repoxray` strictly separates its pure TypeScript analysis engine from runtime adapters so the exact same parser, resolver, Tarjan SCC, and SVG engine run identically in Node.js, GitHub Actions, and browsers:
+## Architecture & Development
 
 ```text
 src/
 ├── core/                  # Pure TypeScript (zero node:* or DOM imports)
 │   ├── lexer.ts           # Character state-machine comment/string scanner
-│   ├── configs.ts         # JSONC tsconfig, go.mod, Cargo.toml, pyproject.toml
-│   ├── parsers/           # TS/JS, Python, Rust, Go import & complexity extractors
-│   ├── resolver.ts        # Monorepo-aware nearest-ancestor cross-file resolver
+│   ├── configs.ts         # JSONC tsconfig (${configDir}), package.json exports/imports, go.mod/go.work, Cargo.toml, pyproject.toml
+│   ├── parsers/           # TS/JS, Python (TYPE_CHECKING), Rust (2024 use<'a>, #[path]), Go
+│   ├── resolver.ts        # Monorepo-aware memoized cross-file resolver + canonical Go linking
 │   ├── graph.ts           # Iterative Tarjan SCC + canonical cycle delta
-│   ├── hotspot.ts         # Recency-decayed churn, co-change, bus-factor mining
+│   ├── hotspot.ts         # Frequency-damped saturation churn, co-change & bus-factor mining
+│   ├── rules.ts           # .repoxray.json glob boundary rule engine
+│   ├── health.ts          # Deterministic 0–100 Architecture Health Grade & smells
 │   ├── blast.ts           # Transitive reverse-BFS blast radius & risk scoring
-│   ├── svg.ts             # Camo-safe condensation-DAG Light/Dark SVG renderer
+│   ├── svg.ts             # Landscape Camo-safe condensation-DAG Light/Dark SVG renderer
+│   ├── exporters.ts       # Mermaid, Shields.io Badge JSON, SARIF 2.1.0 & Standalone HTML
 │   └── analyze.ts         # Unified analyzeRepository() pipeline
 ├── node/                  # Node fs walker (.gitignore, 1MB guard) & safe execFileSync git
-├── cli.ts                 # npx repoxray CLI entrypoint
-├── action/                # Composite GitHub Action runner + sticky PR commenter
-└── browser/               # Zero-bundler ESM SPA compiled directly via tsc -> docs/
+├── cli.ts                 # npx repoxray CLI entrypoint (ANSI summary + NO_COLOR)
+├── action/                # Composite GitHub Action + paginated sticky Mermaid PR commenter
+└── browser/               # Zero-bundler ESM SPA compiled via tsc -> docs/
 ```
-
-### Development
 
 ```bash
 pnpm install
-pnpm run typecheck
-pnpm run build
-pnpm test
-node dist/cli.js . --svg assets/repoxray.svg --fail-on-cycles
-pnpm run pii:check
+pnpm run prepublishOnly
 ```
-
----
 
 ## License
 

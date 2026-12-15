@@ -1,5 +1,5 @@
 name: 'RepoXray Blast Radius'
-description: 'Zero-AI deterministic multi-language PR blast radius, cycle delta & hotspot architecture guard'
+description: 'Zero-AI deterministic multi-language PR blast radius, Mermaid map, Health Grade, cycle delta & boundary guard'
 author: 'EmbrainTech'
 branding:
   icon: 'activity'
@@ -19,15 +19,23 @@ inputs:
     required: false
     default: ${{ github.token }}
   fail-on-cycles:
-    description: 'Fail if dependency cycles exist or new cycles are introduced'
+    description: 'Fail if runtime dependency cycles exist or new cycles are introduced'
+    required: false
+    default: 'false'
+  fail-on-rules:
+    description: 'Fail if .repoxray.json architectural boundary rules are violated'
     required: false
     default: 'false'
   fail-on-risk:
     description: 'Fail if blast-radius risk score >= threshold (101 disables)'
     required: false
     default: '101'
+  include-tests:
+    description: 'Include test files in analysis (leave empty to honor .repoxray.json or default true)'
+    required: false
+    default: ''
   comment-pr:
-    description: 'Upsert sticky blast-radius comment on pull requests'
+    description: 'Upsert sticky blast-radius comment with Mermaid graph on pull requests'
     required: false
     default: 'true'
   theme:
@@ -50,12 +58,21 @@ outputs:
   risk-tier:
     description: 'Blast-radius risk tier (LOW, MEDIUM, HIGH, CRITICAL)'
     value: ${{ steps.repoxray.outputs.risk-tier }}
+  health-score:
+    description: 'Deterministic architecture health score (0-100)'
+    value: ${{ steps.repoxray.outputs.health-score }}
+  health-grade:
+    description: 'Architecture health grade (A+ to F)'
+    value: ${{ steps.repoxray.outputs.health-grade }}
   cycle-count:
-    description: 'Total dependency cycles in repository'
+    description: 'Total runtime dependency cycles in repository'
     value: ${{ steps.repoxray.outputs.cycle-count }}
   cycle-delta:
     description: 'Cycle delta summary (+N / -M, or unavailable)'
     value: ${{ steps.repoxray.outputs.cycle-delta }}
+  rule-violations:
+    description: 'Total .repoxray.json architectural rule violations'
+    value: ${{ steps.repoxray.outputs.rule-violations }}
   affected-count:
     description: 'Total unique impacted files'
     value: ${{ steps.repoxray.outputs.affected-count }}
@@ -76,7 +93,9 @@ runs:
         INPUT_HEAD_REF: ${{ inputs.head-ref }}
         INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
         INPUT_FAIL_ON_CYCLES: ${{ inputs.fail-on-cycles }}
+        INPUT_FAIL_ON_RULES: ${{ inputs.fail-on-rules }}
         INPUT_FAIL_ON_RISK: ${{ inputs.fail-on-risk }}
+        INPUT_INCLUDE_TESTS: ${{ inputs.include-tests }}
         INPUT_COMMENT_PR: ${{ inputs.comment-pr }}
         INPUT_THEME: ${{ inputs.theme }}
         INPUT_MAX_FILES: ${{ inputs.max-files }}

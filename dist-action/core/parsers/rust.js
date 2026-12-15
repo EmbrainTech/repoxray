@@ -26,6 +26,7 @@ function tokenizeRust(lex) {
         }
         const strLit = lex.strings.get(i);
         if (strLit) {
+            tokens.push({ kind: 'string', text: strLit.value, line: strLit.line });
             for (let k = i; k < strLit.end; k++) {
                 if (s[k] === '\n')
                     line++;
@@ -187,32 +188,59 @@ export function parseRust(path, lex) {
     const len = tokens.length;
     let pendingCfgTest = false;
     let pendingPub = false;
+    let pendingModPath;
     for (let i = 0; i < len; i++) {
         const tok = tokens[i];
         // Attribute `#[...]` or `#![...]`
         if (tok.kind === 'punct' && tok.text === '#') {
             let j = i + 1;
-            if (tokens[j]?.kind === 'punct' && tokens[j].text === '!')
+            const isInnerAttr = tokens[j]?.kind === 'punct' && tokens[j].text === '!';
+            if (isInnerAttr)
                 j++;
             if (tokens[j]?.kind === 'punct' && tokens[j].text === '[') {
                 let depth = 1;
                 let k = j + 1;
-                let isCfg = false;
-                let hasTestIdent = false;
-                if (tokens[k]?.kind === 'ident' && tokens[k].text === 'cfg') {
-                    isCfg = true;
-                }
+                const attrStart = k;
                 while (k < len && depth > 0) {
                     if (tokens[k].kind === 'punct' && tokens[k].text === '[')
                         depth++;
                     else if (tokens[k].kind === 'punct' && tokens[k].text === ']')
                         depth--;
-                    else if (tokens[k].kind === 'ident' && tokens[k].text === 'test')
-                        hasTestIdent = true;
                     k++;
                 }
-                if (isCfg && hasTestIdent) {
-                    pendingCfgTest = true;
+                const attrEnd = k - 1;
+                if (!isInnerAttr && attrStart < attrEnd) {
+                    // Check `#[cfg(test)]` / `#[cfg(all(test, ...))]`, excluding `#[cfg(not(test))]`
+                    if (tokens[attrStart]?.kind === 'ident' && tokens[attrStart].text === 'cfg') {
+                        let hasTest = false;
+                        let negatedTest = false;
+                        for (let m = attrStart + 1; m < attrEnd; m++) {
+                            if (tokens[m].kind === 'ident' &&
+                                tokens[m].text === 'not' &&
+                                tokens[m + 1]?.kind === 'punct' &&
+                                tokens[m + 1].text === '(' &&
+                                tokens[m + 2]?.kind === 'ident' &&
+                                tokens[m + 2].text === 'test') {
+                                negatedTest = true;
+                                m += 2;
+                                continue;
+                            }
+                            if (tokens[m].kind === 'ident' && tokens[m].text === 'test') {
+                                hasTest = true;
+                            }
+                        }
+                        if (hasTest && !negatedTest) {
+                            pendingCfgTest = true;
+                        }
+                    }
+                    // Check `#[path = "foo/bar.rs"]`
+                    if (tokens[attrStart]?.kind === 'ident' &&
+                        tokens[attrStart].text === 'path' &&
+                        tokens[attrStart + 1]?.kind === 'punct' &&
+                        tokens[attrStart + 1].text === '=' &&
+                        tokens[attrStart + 2]?.kind === 'string') {
+                        pendingModPath = tokens[attrStart + 2].text;
+                    }
                 }
                 i = k - 1;
                 continue;
@@ -260,6 +288,7 @@ export function parseRust(path, lex) {
                         }
                         pendingCfgTest = false;
                         pendingPub = false;
+                        pendingModPath = undefined;
                         i = k - 1;
                         continue;
                     }
@@ -267,6 +296,7 @@ export function parseRust(path, lex) {
                         exportsSet.add(nameTok.text);
                     pendingCfgTest = false;
                     pendingPub = false;
+                    pendingModPath = undefined;
                     i += 2;
                     continue;
                 }
@@ -278,6 +308,7 @@ export function parseRust(path, lex) {
                             line: tok.line,
                             symbols: [],
                             isTypeOnly: false,
+                            ...(pendingModPath ? { modPathOverride: pendingModPath } : {}),
                         });
                         if (pendingPub) {
                             exportsSet.add(nameTok.text);
@@ -285,37 +316,50 @@ export function parseRust(path, lex) {
                     }
                     pendingCfgTest = false;
                     pendingPub = false;
+                    pendingModPath = undefined;
                     i += 2;
                     continue;
                 }
             }
         }
-        // `use ...;`
+        // `use ...;` (guard against Rust 2024 `use<'a, T>` precise capturing and field/path names)
         if (tok.kind === 'ident' && tok.text === 'use') {
-            let j = i + 1;
-            while (j < len && !(tokens[j].kind === 'punct' && tokens[j].text === ';')) {
-                j++;
-            }
-            const flattened = flattenRustUseTree(tokens, i + 1, j);
-            const isPub = pendingPub;
-            for (const spec of flattened) {
-                const lastSeg = spec.split('::').pop() ?? '';
-                const symbols = lastSeg && lastSeg !== '*' ? [lastSeg] : [];
-                imports.push({
-                    specifier: spec,
-                    kind: isPub ? 'reexport' : 'use',
-                    line: tok.line,
-                    symbols,
-                    isTypeOnly: false,
-                });
-                if (isPub && lastSeg && lastSeg !== '*') {
-                    exportsSet.add(lastSeg);
+            const prev = i > 0 ? tokens[i - 1] : undefined;
+            const next = tokens[i + 1];
+            const isPreciseCapturing = next?.kind === 'punct' && next.text === '<';
+            const isMemberOrBound = prev?.kind === 'punct' && (prev.text === '.' || prev.text === '::' || prev.text === '+');
+            const validUseStart = next !== undefined &&
+                (next.kind === 'ident' ||
+                    (next.kind === 'punct' && (next.text === '::' || next.text === '{')));
+            if (!isPreciseCapturing && !isMemberOrBound && validUseStart) {
+                let j = i + 1;
+                while (j < len && !(tokens[j].kind === 'punct' && tokens[j].text === ';')) {
+                    j++;
                 }
+                if (!pendingCfgTest) {
+                    const flattened = flattenRustUseTree(tokens, i + 1, j);
+                    const isPub = pendingPub;
+                    for (const spec of flattened) {
+                        const lastSeg = spec.split('::').pop() ?? '';
+                        const symbols = lastSeg && lastSeg !== '*' ? [lastSeg] : [];
+                        imports.push({
+                            specifier: spec,
+                            kind: isPub ? 'reexport' : 'use',
+                            line: tok.line,
+                            symbols,
+                            isTypeOnly: false,
+                        });
+                        if (isPub && lastSeg && lastSeg !== '*') {
+                            exportsSet.add(lastSeg);
+                        }
+                    }
+                }
+                pendingCfgTest = false;
+                pendingPub = false;
+                pendingModPath = undefined;
+                i = j;
+                continue;
             }
-            pendingCfgTest = false;
-            pendingPub = false;
-            i = j;
-            continue;
         }
         // Exported declarations
         if (pendingPub &&
@@ -334,6 +378,7 @@ export function parseRust(path, lex) {
         }
         pendingCfgTest = false;
         pendingPub = false;
+        pendingModPath = undefined;
     }
     return {
         path,

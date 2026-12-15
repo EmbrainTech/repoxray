@@ -43,8 +43,10 @@ export const SUPPORTED_CONFIG_FILENAMES: ReadonlySet<string> = new Set([
   'tsconfig.json',
   'package.json',
   'go.mod',
+  'go.work',
   'Cargo.toml',
   'pyproject.toml',
+  '.repoxray.json',
 ]);
 
 export function isSupportedSourceFile(posixPath: string): boolean {

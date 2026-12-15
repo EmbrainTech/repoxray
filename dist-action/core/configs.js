@@ -139,21 +139,33 @@ export function parseTsConfig(filePath, content) {
         paths,
     };
 }
-export function resolveEffectiveTsConfig(tsConfig, tsConfigsByFile, visited = new Set()) {
+function resolveTsConfigPathExpr(rawExpr, configDir, ownerConfigDir) {
+    if (rawExpr.includes('${configDir}')) {
+        const replaced = rawExpr.replace(/\$\{configDir\}/g, '.');
+        return normalizeRepoPath(joinPosix(ownerConfigDir || '.', replaced));
+    }
+    return normalizeRepoPath(joinPosix(configDir || '.', rawExpr));
+}
+export function resolveEffectiveTsConfig(tsConfig, tsConfigsByFile, visited = new Set(), ownerConfigDir) {
+    const effectiveOwnerDir = ownerConfigDir ?? tsConfig.dir;
     if (visited.has(tsConfig.filePath)) {
         return { baseDir: tsConfig.dir, paths: {} };
     }
     visited.add(tsConfig.filePath);
     let mergedBaseUrlDir;
     const mergedPaths = {};
-    for (const ext of tsConfig.extendsTargets) {
+    for (const extRaw of tsConfig.extendsTargets) {
+        const ext = extRaw.includes('${configDir}')
+            ? extRaw.replace(/\$\{configDir\}/g, '.')
+            : extRaw;
+        const extBaseDir = extRaw.includes('${configDir}') ? effectiveOwnerDir : tsConfig.dir;
         // External package extends (e.g. "@tsconfig/node22/tsconfig.json") are gracefully ignored if absent
         if (!ext.startsWith('.') && !ext.startsWith('/')) {
             const candidate = normalizeRepoPath(ext.endsWith('.json') ? ext : `${ext}.json`);
             const found = tsConfigsByFile.get(candidate);
             if (!found)
                 continue;
-            const parentEff = resolveEffectiveTsConfig(found, tsConfigsByFile, visited);
+            const parentEff = resolveEffectiveTsConfig(found, tsConfigsByFile, visited, effectiveOwnerDir);
             if (parentEff.baseUrlDir !== undefined)
                 mergedBaseUrlDir = parentEff.baseUrlDir;
             for (const [k, targets] of Object.entries(parentEff.paths)) {
@@ -161,7 +173,7 @@ export function resolveEffectiveTsConfig(tsConfig, tsConfigsByFile, visited = ne
             }
             continue;
         }
-        const joined = normalizeRepoPath(joinPosix(tsConfig.dir || '.', ext));
+        const joined = normalizeRepoPath(joinPosix(extBaseDir || '.', ext));
         const candidates = joined.endsWith('.json')
             ? [joined]
             : [joined, `${joined}.json`, joinPosix(joined, 'tsconfig.json')];
@@ -173,7 +185,7 @@ export function resolveEffectiveTsConfig(tsConfig, tsConfigsByFile, visited = ne
         }
         if (!found)
             continue;
-        const parentEff = resolveEffectiveTsConfig(found, tsConfigsByFile, visited);
+        const parentEff = resolveEffectiveTsConfig(found, tsConfigsByFile, visited, effectiveOwnerDir);
         if (parentEff.baseUrlDir !== undefined)
             mergedBaseUrlDir = parentEff.baseUrlDir;
         for (const [k, targets] of Object.entries(parentEff.paths)) {
@@ -181,12 +193,11 @@ export function resolveEffectiveTsConfig(tsConfig, tsConfigsByFile, visited = ne
         }
     }
     if (tsConfig.baseUrl !== undefined) {
-        const baseJoined = normalizeRepoPath(joinPosix(tsConfig.dir || '.', tsConfig.baseUrl));
-        mergedBaseUrlDir = baseJoined;
+        mergedBaseUrlDir = resolveTsConfigPathExpr(tsConfig.baseUrl, tsConfig.dir, effectiveOwnerDir);
     }
     const pathsBase = mergedBaseUrlDir ?? tsConfig.dir;
     for (const [pattern, rawTargets] of Object.entries(tsConfig.paths)) {
-        mergedPaths[pattern] = rawTargets.map((t) => normalizeRepoPath(joinPosix(pathsBase || '.', t)));
+        mergedPaths[pattern] = rawTargets.map((t) => resolveTsConfigPathExpr(t, pathsBase, effectiveOwnerDir));
     }
     return {
         baseDir: tsConfig.dir,
@@ -256,6 +267,90 @@ export function parseGoMod(filePath, content) {
     }
     return { dir, modulePath, replaces };
 }
+export function parseGoWork(filePath, content) {
+    const norm = normalizeRepoPath(filePath);
+    const rawDir = dirnamePosix(norm);
+    const dir = rawDir === '.' ? '' : rawDir;
+    const useDirs = [];
+    const replaces = [];
+    const lines = content.split(/\r?\n/);
+    let inUseBlock = false;
+    let inReplaceBlock = false;
+    const addUseDir = (raw) => {
+        const cleaned = raw.trim().replace(/^["`]|["`]$/g, '');
+        if (!cleaned)
+            return;
+        useDirs.push(normalizeRepoPath(joinPosix(dir || '.', cleaned)));
+    };
+    const parseReplaceExpr = (stmt) => {
+        const arrowIdx = stmt.indexOf('=>');
+        if (arrowIdx < 0)
+            return;
+        const leftTokens = stmt.slice(0, arrowIdx).trim().split(/\s+/);
+        const rightTokens = stmt.slice(arrowIdx + 2).trim().split(/\s+/);
+        if (leftTokens.length === 0 || rightTokens.length === 0)
+            return;
+        const oldPath = leftTokens[0];
+        const newPath = rightTokens[0];
+        if (!oldPath || !newPath)
+            return;
+        const isLocalPath = newPath.startsWith('./') ||
+            newPath.startsWith('../') ||
+            newPath.startsWith('/') ||
+            (!newPath.includes('.') && !newPath.includes('@'));
+        replaces.push({ oldPath, newPath, isLocalPath });
+    };
+    for (const rawLine of lines) {
+        const commentIdx = rawLine.indexOf('//');
+        const line = (commentIdx >= 0 ? rawLine.slice(0, commentIdx) : rawLine).trim();
+        if (!line)
+            continue;
+        if (inUseBlock) {
+            if (line.startsWith(')')) {
+                inUseBlock = false;
+                continue;
+            }
+            addUseDir(line.split(/\s+/)[0] ?? '');
+            continue;
+        }
+        if (inReplaceBlock) {
+            if (line.startsWith(')')) {
+                inReplaceBlock = false;
+                continue;
+            }
+            parseReplaceExpr(line);
+            continue;
+        }
+        if (line === 'use (' || line.startsWith('use (')) {
+            inUseBlock = true;
+            const after = line.slice(line.indexOf('(') + 1).trim();
+            if (after && !after.startsWith(')')) {
+                addUseDir(after.replace(/\)$/, '').trim());
+            }
+            if (line.includes(')'))
+                inUseBlock = false;
+            continue;
+        }
+        if (line.startsWith('use ')) {
+            addUseDir(line.slice(4).trim());
+            continue;
+        }
+        if (line === 'replace (' || line.startsWith('replace (')) {
+            inReplaceBlock = true;
+            const after = line.slice(line.indexOf('(') + 1).trim();
+            if (after && !after.startsWith(')')) {
+                parseReplaceExpr(after.replace(/\)$/, '').trim());
+            }
+            if (line.includes(')'))
+                inReplaceBlock = false;
+            continue;
+        }
+        if (line.startsWith('replace ')) {
+            parseReplaceExpr(line.slice(8).trim());
+        }
+    }
+    return { dir, useDirs: Array.from(new Set(useDirs)), replaces };
+}
 function stripTomlComment(line) {
     let quote = null;
     for (let i = 0; i < line.length; i++) {
@@ -297,6 +392,7 @@ export function parseCargoToml(filePath, content) {
     const rawDir = dirnamePosix(norm);
     const dir = rawDir === '.' ? '' : rawDir;
     let packageName;
+    let libName;
     let libPath;
     const workspaceMembers = [];
     let section = '';
@@ -323,6 +419,9 @@ export function parseCargoToml(filePath, content) {
         if (section === 'package' && key === 'name') {
             packageName = extractTomlStringValue(rhs);
         }
+        else if (section === 'lib' && key === 'name') {
+            libName = extractTomlStringValue(rhs);
+        }
         else if (section === 'lib' && key === 'path') {
             libPath = extractTomlStringValue(rhs);
         }
@@ -330,7 +429,7 @@ export function parseCargoToml(filePath, content) {
             workspaceMembers.push(...extractTomlStringArray(rhs));
         }
     }
-    return { dir, packageName, libPath, workspaceMembers };
+    return { dir, packageName, libName, libPath, workspaceMembers };
 }
 export function parsePyprojectToml(filePath, content) {
     const norm = normalizeRepoPath(filePath);
@@ -380,34 +479,199 @@ export function parsePyprojectToml(filePath, content) {
     }
     return { dir, packageName, srcLayout, whereDirs };
 }
+const EXPORT_CONDITION_ORDER = [
+    'source',
+    'types',
+    'import',
+    'module',
+    'default',
+    'node',
+    'browser',
+    'require',
+    'development',
+    'production',
+];
+function collectConditionalTargets(value, out, depth = 0) {
+    if (depth > 6 || value === null || value === undefined)
+        return;
+    if (typeof value === 'string') {
+        if (value.length > 0)
+            out.push(value);
+        return;
+    }
+    if (Array.isArray(value)) {
+        for (const item of value) {
+            collectConditionalTargets(item, out, depth + 1);
+        }
+        return;
+    }
+    if (typeof value === 'object') {
+        const rec = value;
+        const seen = new Set();
+        for (const cond of EXPORT_CONDITION_ORDER) {
+            if (cond in rec) {
+                seen.add(cond);
+                collectConditionalTargets(rec[cond], out, depth + 1);
+            }
+        }
+        for (const [k, v] of Object.entries(rec)) {
+            if (!seen.has(k)) {
+                collectConditionalTargets(v, out, depth + 1);
+            }
+        }
+    }
+}
+function expandPackageTargetCandidates(pkgDir, rawTarget) {
+    const results = [];
+    const joined = normalizeRepoPath(joinPosix(pkgDir || '.', rawTarget));
+    if (joined) {
+        results.push(joined);
+    }
+    // Map build-output paths (`dist/...`, `lib/...`, `build/...`) to source equivalents (`src/...`)
+    const stripped = rawTarget.replace(/^\.\//, '');
+    for (const buildPrefix of ['dist/', 'build/', 'lib/']) {
+        if (stripped.startsWith(buildPrefix)) {
+            const rest = stripped.slice(buildPrefix.length);
+            const srcMapped = normalizeRepoPath(joinPosix(pkgDir || '.', 'src', rest));
+            if (srcMapped && !results.includes(srcMapped)) {
+                results.push(srcMapped);
+            }
+        }
+    }
+    return results;
+}
+const FIXTURE_DIR_SEGMENTS = new Set([
+    'test',
+    'tests',
+    '__tests__',
+    'fixture',
+    'fixtures',
+    '__fixtures__',
+    'example',
+    'examples',
+    'benchmark',
+    'benchmarks',
+    'runtime-tests',
+    'e2e',
+    'mocks',
+    '__mocks__',
+    'testdata',
+    'perf-measures',
+]);
+function isFixtureOrTestDir(dir) {
+    if (!dir)
+        return false;
+    return dir
+        .toLowerCase()
+        .split('/')
+        .some((seg) => FIXTURE_DIR_SEGMENTS.has(seg));
+}
 export function parsePackageJson(filePath, content) {
     const norm = normalizeRepoPath(filePath);
     const rawDir = dirnamePosix(norm);
     const dir = rawDir === '.' ? '' : rawDir;
     const entryCandidates = [];
+    const exportsMap = {};
+    const importsMap = {};
     let name;
     try {
         const obj = JSON.parse(content);
         if (typeof obj.name === 'string') {
             name = obj.name;
         }
+        // Parse "exports"
+        if (typeof obj.exports === 'string') {
+            exportsMap['.'] = expandPackageTargetCandidates(dir, obj.exports);
+        }
+        else if (obj.exports && typeof obj.exports === 'object' && !Array.isArray(obj.exports)) {
+            const expRec = obj.exports;
+            const keys = Object.keys(expRec);
+            const isSubpathMap = keys.some((k) => k === '.' || k.startsWith('./'));
+            if (isSubpathMap) {
+                for (const [subpath, targetVal] of Object.entries(expRec)) {
+                    if (subpath !== '.' && !subpath.startsWith('./'))
+                        continue;
+                    const rawTargets = [];
+                    collectConditionalTargets(targetVal, rawTargets);
+                    const expanded = [];
+                    for (const rt of rawTargets) {
+                        for (const c of expandPackageTargetCandidates(dir, rt)) {
+                            if (!expanded.includes(c))
+                                expanded.push(c);
+                        }
+                    }
+                    if (expanded.length > 0) {
+                        exportsMap[subpath] = expanded;
+                    }
+                }
+            }
+            else {
+                const rawTargets = [];
+                collectConditionalTargets(expRec, rawTargets);
+                const expanded = [];
+                for (const rt of rawTargets) {
+                    for (const c of expandPackageTargetCandidates(dir, rt)) {
+                        if (!expanded.includes(c))
+                            expanded.push(c);
+                    }
+                }
+                if (expanded.length > 0) {
+                    exportsMap['.'] = expanded;
+                }
+            }
+        }
+        // Parse "imports" (#subpath)
+        if (obj.imports && typeof obj.imports === 'object' && !Array.isArray(obj.imports)) {
+            for (const [subpath, targetVal] of Object.entries(obj.imports)) {
+                if (!subpath.startsWith('#'))
+                    continue;
+                const rawTargets = [];
+                collectConditionalTargets(targetVal, rawTargets);
+                const expanded = [];
+                for (const rt of rawTargets) {
+                    if (rt.startsWith('.')) {
+                        for (const c of expandPackageTargetCandidates(dir, rt)) {
+                            if (!expanded.includes(c))
+                                expanded.push(c);
+                        }
+                    }
+                    else {
+                        expanded.push(rt);
+                    }
+                }
+                if (expanded.length > 0) {
+                    importsMap[subpath] = expanded;
+                }
+            }
+        }
+        if (exportsMap['.']) {
+            entryCandidates.push(...exportsMap['.']);
+        }
         for (const field of ['source', 'module', 'main', 'types', 'typings']) {
             const val = obj[field];
             if (typeof val === 'string' && val.length > 0) {
-                entryCandidates.push(normalizeRepoPath(joinPosix(dir || '.', val)));
+                for (const c of expandPackageTargetCandidates(dir, val)) {
+                    if (!entryCandidates.includes(c))
+                        entryCandidates.push(c);
+                }
             }
         }
-        entryCandidates.push(normalizeRepoPath(joinPosix(dir || '.', 'src/index.ts')), normalizeRepoPath(joinPosix(dir || '.', 'src/index.tsx')), normalizeRepoPath(joinPosix(dir || '.', 'src/index.js')), normalizeRepoPath(joinPosix(dir || '.', 'index.ts')), normalizeRepoPath(joinPosix(dir || '.', 'index.js')));
+        for (const fallback of ['src/index.ts', 'src/index.tsx', 'src/index.js', 'index.ts', 'index.js']) {
+            const c = normalizeRepoPath(joinPosix(dir || '.', fallback));
+            if (!entryCandidates.includes(c))
+                entryCandidates.push(c);
+        }
     }
     catch {
         // Ignore malformed package.json
     }
-    return { dir, name, entryCandidates };
+    return { dir, name, entryCandidates, exportsMap, importsMap };
 }
 export function buildConfigIndex(files) {
     const tsConfigsByFile = new Map();
     const tsConfigsByDir = new Map();
     const goModsByDir = new Map();
+    const goWorksByDir = new Map();
     const cargoTomlsByDir = new Map();
     const pyprojectsByDir = new Map();
     const packageJsonsByDir = new Map();
@@ -430,6 +694,10 @@ export function buildConfigIndex(files) {
             const parsed = parseGoMod(norm, content);
             goModsByDir.set(parsed.dir, parsed);
         }
+        else if (base === 'go.work') {
+            const parsed = parseGoWork(norm, content);
+            goWorksByDir.set(parsed.dir, parsed);
+        }
         else if (base === 'cargo.toml') {
             const parsed = parseCargoToml(norm, content);
             cargoTomlsByDir.set(parsed.dir, parsed);
@@ -442,7 +710,21 @@ export function buildConfigIndex(files) {
             const parsed = parsePackageJson(norm, content);
             packageJsonsByDir.set(parsed.dir, parsed);
             if (parsed.name) {
-                workspacePackagesByName.set(parsed.name, parsed);
+                const existing = workspacePackagesByName.get(parsed.name);
+                if (!existing) {
+                    workspacePackagesByName.set(parsed.name, parsed);
+                }
+                else {
+                    const existingIsFixture = isFixtureOrTestDir(existing.dir);
+                    const nextIsFixture = isFixtureOrTestDir(parsed.dir);
+                    const existingDepth = existing.dir ? existing.dir.split('/').length : 0;
+                    const nextDepth = parsed.dir ? parsed.dir.split('/').length : 0;
+                    // Prefer non-fixture packages and shallower directory depth
+                    if ((existingIsFixture && !nextIsFixture) ||
+                        (existingIsFixture === nextIsFixture && nextDepth < existingDepth)) {
+                        workspacePackagesByName.set(parsed.name, parsed);
+                    }
+                }
             }
         }
     }
@@ -450,6 +732,7 @@ export function buildConfigIndex(files) {
         tsConfigsByFile,
         tsConfigsByDir,
         goModsByDir,
+        goWorksByDir,
         cargoTomlsByDir,
         pyprojectsByDir,
         packageJsonsByDir,

@@ -92,6 +92,55 @@ function tokenizePython(lex: LexResult): { tokens: PyToken[]; complexity: number
   return { tokens, complexity };
 }
 
+function computeIndentWidth(line: string): number {
+  let width = 0;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === ' ') width += 1;
+    else if (ch === '\t') width += 4;
+    else break;
+  }
+  return width;
+}
+
+/**
+ * Identifies 1-based line numbers inside `if TYPE_CHECKING:` / `if typing.TYPE_CHECKING:` /
+ * `if t.TYPE_CHECKING:` indented blocks (and inline single-line suites).
+ */
+function findTypeCheckingLines(maskedLines: string[]): Set<number> {
+  const result = new Set<number>();
+  const activeIndents: number[] = [];
+  const tcRegex = /^if\s+(?:[A-Za-z_][A-Za-z0-9_]*\.)*TYPE_CHECKING\b[^:]*:(.*)$/;
+
+  for (let idx = 0; idx < maskedLines.length; idx++) {
+    const rawLine = maskedLines[idx];
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+
+    const indent = computeIndentWidth(rawLine);
+    while (activeIndents.length > 0 && indent <= activeIndents[activeIndents.length - 1]) {
+      activeIndents.pop();
+    }
+
+    const match = tcRegex.exec(trimmed);
+    if (match) {
+      const inlineSuite = (match[1] ?? '').trim();
+      if (inlineSuite.length > 0) {
+        result.add(idx + 1);
+      } else {
+        activeIndents.push(indent);
+      }
+      continue;
+    }
+
+    if (activeIndents.length > 0) {
+      result.add(idx + 1);
+    }
+  }
+
+  return result;
+}
+
 export function parsePython(path: string, lex: LexResult): ParsedFileResult {
   const { tokens, complexity } = tokenizePython(lex);
   const imports: ParsedImport[] = [];
@@ -99,6 +148,7 @@ export function parsePython(path: string, lex: LexResult): ParsedFileResult {
 
   // Check top-level def/class in original lines (column 0) for export heuristic
   const maskedLines = lex.masked.split('\n');
+  const typeCheckingLines = findTypeCheckingLines(maskedLines);
   for (const rawLine of maskedLines) {
     const m = rawLine.match(/^(?:async\s+)?(?:def|class)\s+([A-Za-z_][A-Za-z0-9_]*)\b/);
     if (m && !m[1].startsWith('_')) {
@@ -150,7 +200,7 @@ export function parsePython(path: string, lex: LexResult): ParsedFileResult {
             kind: 'static',
             line: tok.line,
             symbols: [],
-            isTypeOnly: false,
+            isTypeOnly: typeCheckingLines.has(tok.line),
           });
         }
         // Skip optional `as alias`
@@ -216,7 +266,7 @@ export function parsePython(path: string, lex: LexResult): ParsedFileResult {
           kind: 'static',
           line: tok.line,
           symbols,
-          isTypeOnly: false,
+          isTypeOnly: typeCheckingLines.has(tok.line),
         });
         atStatementStart = false;
         i = j - 1;

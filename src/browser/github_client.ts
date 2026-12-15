@@ -23,7 +23,11 @@ export interface GitHubRepoSnapshot {
   treeSha: string;
   truncated: boolean;
   files: FileInput[];
+  attemptedFiles: number;
+  failedFiles: number;
   commits: CommitRecord[];
+  commitCountMeta: number;
+  hasFileChurnData: boolean;
   fromCache: boolean;
   apiCallsMade: number;
 }
@@ -104,9 +108,60 @@ const CONFIG_BASENAMES = new Set([
   'tsconfig.json',
   'package.json',
   'go.mod',
+  'go.work',
   'cargo.toml',
   'pyproject.toml',
+  '.repoxray.json',
 ]);
+
+const PRIORITY_SOURCE_PREFIXES = [
+  'src/',
+  'lib/',
+  'pkg/',
+  'crates/',
+  'app/',
+  'cmd/',
+  'internal/',
+  'core/',
+  'packages/',
+];
+
+const LOW_PRIORITY_SEGMENTS = new Set([
+  'test',
+  'tests',
+  '__tests__',
+  'spec',
+  'specs',
+  'example',
+  'examples',
+  'benchmark',
+  'benchmarks',
+  'fixture',
+  'fixtures',
+  'runtime-tests',
+  'e2e',
+  'testdata',
+  'docs',
+  'perf-measures',
+]);
+
+export function filePriorityRank(filePath: string): number {
+  if (isConfigFile(filePath)) return 0;
+  const lower = filePath.toLowerCase();
+  const base = lower.split('/').pop() ?? lower;
+  const segs = lower.split('/');
+  const isTestLike =
+    segs.some((s) => LOW_PRIORITY_SEGMENTS.has(s)) ||
+    base.includes('.test.') ||
+    base.includes('.spec.') ||
+    base.endsWith('_test.go') ||
+    base.endsWith('_test.rs') ||
+    base.startsWith('test_') ||
+    base.endsWith('_test.py');
+  if (isTestLike) return 3;
+  if (PRIORITY_SOURCE_PREFIXES.some((p) => lower.startsWith(p))) return 1;
+  return 2;
+}
 
 export function parseGitHubUrl(rawInput: string): ParsedGitHubRef {
   const trimmed = rawInput.trim().replace(/\/+$/, '');
@@ -251,11 +306,11 @@ function buildApiHeaders(token?: string, accept = 'application/vnd.github+json')
   return headers;
 }
 
-async function fetchJson<T>(
+async function fetchJsonWithMeta<T>(
   fetchFn: typeof fetch,
   url: string,
-  headers: Record<string, string>
-): Promise<T> {
+  headers: Record<string, string>,
+): Promise<{ data: T; rateLimitRemaining: number | null }> {
   const res = await fetchFn(url, { headers });
   if (!res.ok) {
     const remaining = res.headers.get('x-ratelimit-remaining');
@@ -267,7 +322,18 @@ async function fetchJson<T>(
     }
     throw new Error(`GitHub API request failed (${res.status} ${res.statusText}) for ${url}`);
   }
-  return (await res.json()) as T;
+  const remHeader = res.headers.get('x-ratelimit-remaining');
+  const parsedRem = remHeader !== null && /^\d+$/.test(remHeader) ? Number.parseInt(remHeader, 10) : null;
+  return { data: (await res.json()) as T, rateLimitRemaining: parsedRem };
+}
+
+async function fetchJson<T>(
+  fetchFn: typeof fetch,
+  url: string,
+  headers: Record<string, string>,
+): Promise<T> {
+  const { data } = await fetchJsonWithMeta<T>(fetchFn, url, headers);
+  return data;
 }
 
 async function fetchBlobContent(
@@ -382,26 +448,33 @@ export async function fetchGitHubRepoSnapshot(
       isAnalyzableTreePath(entry.path)
   );
 
-  // Prioritize config files first, then deterministic path sort
+  // Priority-weighted truncation: configs -> src/lib/pkg/crates/app -> other sources -> tests/examples
   eligible.sort((a, b) => {
-    const aCfg = isConfigFile(a.path) ? 0 : 1;
-    const bCfg = isConfigFile(b.path) ? 0 : 1;
-    if (aCfg !== bCfg) return aCfg - bCfg;
+    const pa = filePriorityRank(a.path);
+    const pb = filePriorityRank(b.path);
+    if (pa !== pb) return pa - pb;
     return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
   });
 
   const capped = eligible.slice(0, maxFiles);
   const truncated = Boolean(treeRes.truncated) || eligible.length > maxFiles;
 
-  // Call 3 (optional): Recent commits (<= 3 API calls total)
+  // Call 3 (optional): Recent commits + rate-limit-aware per-commit churn hydration
   let commits: CommitRecord[] = [];
+  let commitCountMeta = 0;
+  let hasFileChurnData = false;
   try {
     options.onProgress?.(`Fetching recent commits & downloading ${capped.length} files...`);
-    const commitsUrl = `https://api.github.com/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}/commits?sha=${encodeURIComponent(branch)}&per_page=100`;
+    const commitsUrl = `https://api.github.com/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}/commits?sha=${encodeURIComponent(branch)}&per_page=40`;
     apiCallsMade += 1;
-    const commitItems = await fetchJson<GitHubCommitApiItem[]>(fetchFn, commitsUrl, buildApiHeaders(token));
+    const { data: commitItems, rateLimitRemaining } = await fetchJsonWithMeta<GitHubCommitApiItem[]>(
+      fetchFn,
+      commitsUrl,
+      buildApiHeaders(token),
+    );
     if (Array.isArray(commitItems)) {
-      commits = commitItems
+      commitCountMeta = commitItems.length;
+      const baseCommits = commitItems
         .filter((c): c is GitHubCommitApiItem & { sha: string } => typeof c.sha === 'string')
         .map((c) => ({
           sha: c.sha,
@@ -417,19 +490,69 @@ export async function fetchGitHubRepoSnapshot(
                 }))
             : [],
         }));
+
+      hasFileChurnData = baseCommits.some((c) => c.files.length > 0);
+
+      // GitHub's list-commits endpoint omits per-file numstat; hydrate top commits only when rate-limit safely permits
+      if (!hasFileChurnData && baseCommits.length > 0) {
+        const detailBudget = token
+          ? Math.min(10, baseCommits.length)
+          : rateLimitRemaining !== null && rateLimitRemaining >= 22
+            ? Math.min(8, baseCommits.length)
+            : 0;
+
+        if (detailBudget > 0) {
+          options.onProgress?.(`Hydrating file churn for ${detailBudget} recent commits...`);
+          const targetShas = baseCommits.slice(0, detailBudget);
+          const detailed = await runWithConcurrency(targetShas, 4, async (item) => {
+            try {
+              const detailUrl = `https://api.github.com/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}/commits/${encodeURIComponent(item.sha)}`;
+              apiCallsMade += 1;
+              const d = await fetchJson<GitHubCommitApiItem>(fetchFn, detailUrl, buildApiHeaders(token));
+              const files = Array.isArray(d.files)
+                ? d.files
+                    .filter((f): f is { filename: string; additions?: number; deletions?: number } => typeof f.filename === 'string')
+                    .map((f) => ({
+                      path: f.filename,
+                      added: f.additions ?? 0,
+                      deleted: f.deletions ?? 0,
+                    }))
+                : [];
+              return { ...item, files };
+            } catch {
+              return item;
+            }
+          });
+          hasFileChurnData = detailed.some((c) => c.files.length > 0);
+          if (hasFileChurnData) {
+            commits = detailed;
+          }
+        }
+      } else if (hasFileChurnData) {
+        commits = baseCommits;
+      }
     }
   } catch {
-    // Non-fatal: continue with empty commit history if commits endpoint fails
+    // Non-fatal: continue with unavailable commit churn if commits endpoint fails
   }
 
   let completed = 0;
+  let failedFiles = 0;
   const downloaded = await runWithConcurrency(capped, BLOB_CONCURRENCY, async (entry) => {
-    const content = await fetchBlobContent(fetchFn, parsed.owner, parsed.repo, branch, entry, token);
+    let content: string | null = null;
+    try {
+      content = await fetchBlobContent(fetchFn, parsed.owner, parsed.repo, branch, entry, token);
+    } catch {
+      content = null;
+    }
     completed += 1;
     if (completed % 25 === 0 || completed === capped.length) {
       options.onProgress?.(`Downloaded ${completed}/${capped.length} source files...`);
     }
-    if (content === null) return null;
+    if (content === null) {
+      failedFiles += 1;
+      return null;
+    }
     const fileInput: FileInput = {
       path: entry.path,
       content,
@@ -439,6 +562,7 @@ export async function fetchGitHubRepoSnapshot(
   });
 
   const files = downloaded.filter((f): f is FileInput => f !== null);
+  const effectiveTruncated = truncated || failedFiles > 0;
 
   const snapshot: GitHubRepoSnapshot = {
     owner: parsed.owner,
@@ -446,14 +570,18 @@ export async function fetchGitHubRepoSnapshot(
     repoName,
     branch,
     treeSha,
-    truncated,
+    truncated: effectiveTruncated,
     files,
+    attemptedFiles: capped.length,
+    failedFiles,
     commits,
+    commitCountMeta,
+    hasFileChurnData,
     fromCache: false,
     apiCallsMade,
   };
 
-  if (storage && !token) {
+  if (storage && !token && failedFiles === 0) {
     try {
       const serialized = JSON.stringify(snapshot);
       storage.setItem(makeCacheKey(parsed.owner, parsed.repo, treeSha), serialized);
@@ -723,6 +851,33 @@ export const DEMO_COMMITS: CommitRecord[] = [
     files: [
       { path: 'ml/nexus_ml/scorer.py', added: 24, deleted: 8 },
       { path: 'ml/nexus_ml/features.py', added: 15, deleted: 5 },
+    ],
+  },
+  {
+    sha: 'a100008',
+    author: 'kai-core',
+    timestampMs: DEMO_NOW_MS - 3 * DAY_MS,
+    files: [
+      { path: 'engine/src/metrics.rs', added: 48, deleted: 16 },
+      { path: 'src/gateway.ts', added: 38, deleted: 14 },
+    ],
+  },
+  {
+    sha: 'a100009',
+    author: 'kai-core',
+    timestampMs: DEMO_NOW_MS - 5 * DAY_MS,
+    files: [
+      { path: 'engine/src/metrics.rs', added: 36, deleted: 12 },
+      { path: 'src/gateway.ts', added: 30, deleted: 10 },
+    ],
+  },
+  {
+    sha: 'a100010',
+    author: 'sam-ops',
+    timestampMs: DEMO_NOW_MS - 7 * DAY_MS,
+    files: [
+      { path: 'src/gateway.ts', added: 28, deleted: 11 },
+      { path: 'ml/nexus_ml/scorer.py', added: 26, deleted: 9 },
     ],
   },
 ];

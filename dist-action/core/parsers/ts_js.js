@@ -78,16 +78,34 @@ function tokenizeTsJs(lex) {
 }
 function parseBraceSymbols(tokens, openIdx) {
     const symbols = [];
+    let allTypeOnly = true;
+    let hasAnySpecifier = false;
     let i = openIdx + 1;
     while (i < tokens.length) {
         const t = tokens[i];
         if (t.kind === 'punct' && t.text === '}') {
-            return { symbols, closeIdx: i };
+            return { symbols, closeIdx: i, allTypeOnly: hasAnySpecifier && allTypeOnly, hasAnySpecifier };
+        }
+        if (t.kind === 'punct' && t.text === ',') {
+            i++;
+            continue;
         }
         if (t.kind === 'ident') {
-            if (t.text === 'type' && tokens[i + 1]?.kind === 'ident' && tokens[i + 1].text !== 'as') {
+            let itemTypeOnly = false;
+            if (t.text === 'type' &&
+                tokens[i + 1]?.kind === 'ident' &&
+                tokens[i + 1].text !== 'as') {
+                itemTypeOnly = true;
+                i++;
+            }
+            const cur = tokens[i];
+            if (!cur || cur.kind !== 'ident') {
                 i++;
                 continue;
+            }
+            hasAnySpecifier = true;
+            if (!itemTypeOnly) {
+                allTypeOnly = false;
             }
             const next = tokens[i + 1];
             if (next?.kind === 'ident' && next.text === 'as' && tokens[i + 2]?.kind === 'ident') {
@@ -95,11 +113,16 @@ function parseBraceSymbols(tokens, openIdx) {
                 i += 3;
                 continue;
             }
-            symbols.push(t.text);
+            symbols.push(cur.text);
         }
         i++;
     }
-    return { symbols, closeIdx: tokens.length - 1 };
+    return {
+        symbols,
+        closeIdx: tokens.length - 1,
+        allTypeOnly: hasAnySpecifier && allTypeOnly,
+        hasAnySpecifier,
+    };
 }
 export function parseTsJs(path, lex) {
     const { tokens, complexity } = tokenizeTsJs(lex);
@@ -114,11 +137,11 @@ export function parseTsJs(path, lex) {
             const next = tokens[i + 1];
             if (!next)
                 continue;
-            // Dynamic import('...')
+            // Dynamic import('...') or import('./x', { with: { type: 'json' } })
             if (next.kind === 'punct' && next.text === '(') {
                 const arg = tokens[i + 2];
-                const close = tokens[i + 3];
-                if (arg?.kind === 'string' && close?.kind === 'punct' && close.text === ')') {
+                const afterArg = tokens[i + 3];
+                if (arg?.kind === 'string' && afterArg?.kind === 'punct' && afterArg.text === ')') {
                     imports.push({
                         specifier: arg.text,
                         kind: 'dynamic',
@@ -127,6 +150,31 @@ export function parseTsJs(path, lex) {
                         isTypeOnly: false,
                     });
                     i += 3;
+                }
+                else if (arg?.kind === 'string' && afterArg?.kind === 'punct' && afterArg.text === ',') {
+                    // Import attributes / options: import('./x', { with: ... })
+                    let pDepth = 1;
+                    let scan = i + 4;
+                    const limit = Math.min(len, i + 128);
+                    while (scan < limit && pDepth > 0) {
+                        if (tokens[scan].kind === 'punct' && tokens[scan].text === '(')
+                            pDepth++;
+                        else if (tokens[scan].kind === 'punct' && tokens[scan].text === ')')
+                            pDepth--;
+                        if (pDepth === 0)
+                            break;
+                        scan++;
+                    }
+                    if (pDepth === 0) {
+                        imports.push({
+                            specifier: arg.text,
+                            kind: 'dynamic',
+                            line: tok.line,
+                            symbols: [],
+                            isTypeOnly: false,
+                        });
+                        i = scan;
+                    }
                 }
                 continue;
             }
@@ -156,6 +204,9 @@ export function parseTsJs(path, lex) {
             const symbols = [];
             let braceDepth = 0;
             let foundFrom = false;
+            let hasRuntimeBinding = false;
+            let hasBraceSpecifiers = false;
+            let braceAllTypeOnly = true;
             while (j < len) {
                 const cur = tokens[j];
                 if (cur.kind === 'punct' && cur.text === ';')
@@ -163,6 +214,12 @@ export function parseTsJs(path, lex) {
                 if (cur.kind === 'punct' && cur.text === '{') {
                     const parsed = parseBraceSymbols(tokens, j);
                     symbols.push(...parsed.symbols);
+                    if (parsed.hasAnySpecifier) {
+                        hasBraceSpecifiers = true;
+                        if (!parsed.allTypeOnly) {
+                            braceAllTypeOnly = false;
+                        }
+                    }
                     j = parsed.closeIdx + 1;
                     continue;
                 }
@@ -172,25 +229,31 @@ export function parseTsJs(path, lex) {
                     braceDepth--;
                 }
                 if (cur.kind === 'ident' && cur.text === 'from' && tokens[j + 1]?.kind === 'string') {
+                    const effectiveTypeOnly = isTypeOnly || (!hasRuntimeBinding && hasBraceSpecifiers && braceAllTypeOnly);
                     imports.push({
                         specifier: tokens[j + 1].text,
                         kind: 'static',
                         line: tok.line,
                         symbols,
-                        isTypeOnly,
+                        isTypeOnly: effectiveTypeOnly,
                     });
                     i = j + 1;
                     foundFrom = true;
                     break;
                 }
+                if (cur.kind === 'punct' && cur.text === '*') {
+                    hasRuntimeBinding = true;
+                }
                 if (cur.kind === 'ident') {
                     if (cur.text === 'as' && tokens[j + 1]?.kind === 'ident') {
                         symbols.push(tokens[j + 1].text);
+                        hasRuntimeBinding = true;
                         j += 2;
                         continue;
                     }
                     if (cur.text !== 'from') {
                         symbols.push(cur.text);
+                        hasRuntimeBinding = true;
                     }
                 }
                 // Bail out if we hit another statement keyword at top level
@@ -210,7 +273,10 @@ export function parseTsJs(path, lex) {
                 continue;
             let j = i + 1;
             let isTypeOnly = false;
-            if (next.kind === 'ident' && next.text === 'type') {
+            if (next.kind === 'ident' &&
+                next.text === 'type' &&
+                tokens[j + 1]?.kind === 'punct' &&
+                (tokens[j + 1].text === '{' || tokens[j + 1].text === '*')) {
                 isTypeOnly = true;
                 j++;
             }
@@ -221,10 +287,12 @@ export function parseTsJs(path, lex) {
             if ((cur.kind === 'punct' && cur.text === '*') ||
                 (cur.kind === 'punct' && cur.text === '{')) {
                 const symbols = [];
+                let braceAllTypeOnly = false;
                 let scan = j;
                 if (cur.text === '{') {
                     const parsed = parseBraceSymbols(tokens, j);
                     symbols.push(...parsed.symbols);
+                    braceAllTypeOnly = parsed.hasAnySpecifier && parsed.allTypeOnly;
                     scan = parsed.closeIdx + 1;
                 }
                 else {
@@ -244,7 +312,7 @@ export function parseTsJs(path, lex) {
                         kind: 'reexport',
                         line: tok.line,
                         symbols,
-                        isTypeOnly,
+                        isTypeOnly: isTypeOnly || braceAllTypeOnly,
                     });
                     for (const s of symbols) {
                         if (s !== '*')
@@ -266,15 +334,12 @@ export function parseTsJs(path, lex) {
                 exportsSet.add('default');
                 continue;
             }
-            // export [async] function/class/const/let/var/interface/type/enum NAME
+            // export [async|declare|abstract] function/class/const/let/var/interface/type/enum NAME
             let declTok = cur;
-            if (declTok.kind === 'ident' && declTok.text === 'async') {
-                declTok = tokens[j + 1];
+            while (declTok?.kind === 'ident' &&
+                (declTok.text === 'async' || declTok.text === 'declare' || declTok.text === 'abstract')) {
                 j++;
-            }
-            if (declTok?.kind === 'ident' && declTok.text === 'declare') {
-                declTok = tokens[j + 1];
-                j++;
+                declTok = tokens[j];
             }
             if (declTok?.kind === 'ident' &&
                 (declTok.text === 'function' ||

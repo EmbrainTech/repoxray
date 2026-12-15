@@ -2,20 +2,169 @@ import type {
   AnalysisOptions,
   BlastRadiusReport,
   CommitRecord,
+  CycleGroup,
+  DependencyEdge,
   FileHotspot,
   FileInput,
   LanguageId,
   ModuleNode,
   ParsedFileResult,
+  RepoXrayConfig,
   RepoXrayReport,
 } from './types.js';
 import { buildConfigIndex } from './configs.js';
 import { findStronglyConnectedComponents } from './graph.js';
+import { computeArchitectureHealth } from './health.js';
 import { analyzeCommits } from './hotspot.js';
 import { detectLanguage, isTestFile } from './lexer.js';
 import { parseSourceFile } from './parsers/index.js';
 import { dirnamePosix, normalizeRepoPath } from './path_posix.js';
 import { resolveDependencies } from './resolver.js';
+import {
+  evaluateArchitectureRules,
+  matchesAnyGlob,
+  parseRepoXrayConfig,
+} from './rules.js';
+
+function mergeConfigs(
+  fileConfig: RepoXrayConfig | null,
+  optConfig?: RepoXrayConfig,
+  optExclude?: string[],
+): RepoXrayConfig | undefined {
+  if (!fileConfig && !optConfig && (!optExclude || optExclude.length === 0)) {
+    return undefined;
+  }
+  const mergedExclude = [
+    ...(fileConfig?.exclude ?? []),
+    ...(optConfig?.exclude ?? []),
+    ...(optExclude ?? []),
+  ];
+  return {
+    ...fileConfig,
+    ...optConfig,
+    ...(mergedExclude.length > 0 ? { exclude: Array.from(new Set(mergedExclude)) } : {}),
+  };
+}
+
+function extractTypeOnlyCycles(
+  runtimeCycles: CycleGroup[],
+  allCycles: CycleGroup[],
+): CycleGroup[] {
+  const runtimeSigs = new Set(runtimeCycles.map((c) => c.nodes.join('\0')));
+  const runtimeNodeSets = runtimeCycles.map((c) => new Set(c.nodes));
+  const typeOnly: CycleGroup[] = [];
+  for (const cycle of allCycles) {
+    const sig = cycle.nodes.join('\0');
+    if (runtimeSigs.has(sig)) continue;
+    // Skip if every node is already covered by an identical runtime cycle
+    const fullyInsideSingleRuntime = runtimeNodeSets.some(
+      (rs) => rs.size === cycle.nodes.length && cycle.nodes.every((n) => rs.has(n)),
+    );
+    if (!fullyInsideSingleRuntime) {
+      typeOnly.push(cycle);
+    }
+  }
+  return typeOnly;
+}
+
+/**
+ * Detects Go inter-package dependency cycles across multi-file packages.
+ * Because Go imports resolve to a canonical package representative file,
+ * cycles like `a/helper.go -> b/main.go` and `b/helper.go -> a/main.go`
+ * must be closed at the package-directory level without creating fake intra-package cycles.
+ */
+function findGoPackageCycles(
+  parsedFiles: ParsedFileResult[],
+  edges: DependencyEdge[],
+  existingCycles: CycleGroup[],
+): CycleGroup[] {
+  const goDirByFile = new Map<string, string>();
+  const goDirs = new Set<string>();
+  for (const pf of parsedFiles) {
+    if (pf.language === 'go' && !isTestFile(pf.path, 'go')) {
+      const rawDir = dirnamePosix(pf.path);
+      const dir = rawDir === '.' ? '' : rawDir;
+      goDirByFile.set(pf.path, dir);
+      goDirs.add(dir);
+    }
+  }
+  if (goDirs.size < 2) return [];
+
+  const pkgKey = (dir: string): string => `go-pkg:${dir}`;
+  const pkgNodes = Array.from(goDirs).map(pkgKey);
+  const pkgEdges: Array<{ from: string; to: string }> = [];
+  const crossPkgGoEdges: DependencyEdge[] = [];
+
+  for (const edge of edges) {
+    const df = goDirByFile.get(edge.from);
+    const dt = goDirByFile.get(edge.to);
+    if (df === undefined || dt === undefined || df === dt) continue;
+    pkgEdges.push({ from: pkgKey(df), to: pkgKey(dt) });
+    crossPkgGoEdges.push(edge);
+  }
+
+  if (pkgEdges.length === 0) return [];
+
+  const pkgSccs = findStronglyConnectedComponents(pkgNodes, pkgEdges).filter(
+    (scc) => scc.nodes.length >= 2,
+  );
+  if (pkgSccs.length === 0) return [];
+
+  const existingFileSet = new Set<string>();
+  for (const c of existingCycles) {
+    for (const n of c.nodes) existingFileSet.add(n);
+  }
+
+  const goCycles: CycleGroup[] = [];
+  for (const scc of pkgSccs) {
+    const sccDirSet = new Set(scc.nodes.map((k) => k.slice('go-pkg:'.length)));
+    const involvedFiles = new Set<string>();
+    const internalEdges: Array<{ from: string; to: string }> = [];
+    const seenEdgeKey = new Set<string>();
+
+    for (const edge of crossPkgGoEdges) {
+      const df = goDirByFile.get(edge.from)!;
+      const dt = goDirByFile.get(edge.to)!;
+      if (sccDirSet.has(df) && sccDirSet.has(dt)) {
+        involvedFiles.add(edge.from);
+        involvedFiles.add(edge.to);
+        const ek = `${edge.from}\0${edge.to}`;
+        if (!seenEdgeKey.has(ek)) {
+          seenEdgeKey.add(ek);
+          internalEdges.push({ from: edge.from, to: edge.to });
+        }
+      }
+    }
+
+    const sortedFiles = Array.from(involvedFiles).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    if (sortedFiles.length < 2) continue;
+    // Skip if file-level Tarjan already captured the exact same cycle files
+    if (sortedFiles.every((f) => existingFileSet.has(f))) continue;
+
+    internalEdges.sort((a, b) => {
+      if (a.from !== b.from) return a.from < b.from ? -1 : 1;
+      return a.to < b.to ? -1 : a.to > b.to ? 1 : 0;
+    });
+
+    goCycles.push({
+      id: `cycle:${sortedFiles[0]}`,
+      nodes: sortedFiles,
+      edges: internalEdges,
+      isSelfLoop: false,
+    });
+  }
+
+  return goCycles;
+}
+
+function mergeCycleGroups(primary: CycleGroup[], extra: CycleGroup[]): CycleGroup[] {
+  if (extra.length === 0) return primary;
+  const bySig = new Map<string, CycleGroup>();
+  for (const c of [...primary, ...extra]) {
+    bySig.set(c.nodes.join('\0'), c);
+  }
+  return Array.from(bySig.values()).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
 
 export function analyzeRepository(
   files: FileInput[],
@@ -30,13 +179,29 @@ export function analyzeRepository(
     .filter((f) => f.path.length > 0)
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 
+  // Auto-discover root `.repoxray.json` when present in input files (strictly validated!)
+  let discoveredConfig: RepoXrayConfig | null = null;
+  const cfgFile = normalizedFiles.find(
+    (f) => f.path === '.repoxray.json' || f.path.toLowerCase() === '.repoxray.json',
+  );
+  if (cfgFile && !options.config) {
+    discoveredConfig = parseRepoXrayConfig(cfgFile.content, cfgFile.path);
+  } else if (cfgFile && options.config) {
+    discoveredConfig = parseRepoXrayConfig(cfgFile.content, cfgFile.path);
+  }
+  const effectiveConfig = mergeConfigs(discoveredConfig, options.config, options.exclude);
+
   const configs = buildConfigIndex(normalizedFiles);
-  const includeTests = options.includeTests ?? true;
+  const includeTests = options.includeTests ?? effectiveConfig?.includeTests ?? true;
+  const includeTypeCycles =
+    options.includeTypeCycles ?? effectiveConfig?.includeTypeCycles ?? false;
+  const excludeGlobs = effectiveConfig?.exclude;
 
   const parsedFiles: ParsedFileResult[] = [];
   for (const file of normalizedFiles) {
     const lang = detectLanguage(file.path);
     if (!lang) continue;
+    if (matchesAnyGlob(file.path, excludeGlobs)) continue;
     if (!includeTests && isTestFile(file.path, lang)) continue;
     const parsed = parseSourceFile(file);
     if (parsed) {
@@ -47,7 +212,23 @@ export function analyzeRepository(
   const activePaths = parsedFiles.map((p) => p.path);
   const { edges, externalByFile } = resolveDependencies(parsedFiles, activePaths, configs);
 
-  const cycles = findStronglyConnectedComponents(activePaths, edges);
+  const runtimeEdges = edges.filter((e) => !e.isTypeOnly);
+  const typeOnlyEdgeCount = edges.length - runtimeEdges.length;
+
+  const rawRuntimeCycles = findStronglyConnectedComponents(activePaths, runtimeEdges);
+  const goPkgRuntimeCycles = findGoPackageCycles(parsedFiles, runtimeEdges, rawRuntimeCycles);
+  const runtimeCycles = mergeCycleGroups(rawRuntimeCycles, goPkgRuntimeCycles);
+
+  const rawAllCycles =
+    typeOnlyEdgeCount > 0 ? findStronglyConnectedComponents(activePaths, edges) : rawRuntimeCycles;
+  const allCycles =
+    typeOnlyEdgeCount > 0
+      ? mergeCycleGroups(rawAllCycles, findGoPackageCycles(parsedFiles, edges, rawAllCycles))
+      : runtimeCycles;
+  const typeOnlyCycles =
+    typeOnlyEdgeCount > 0 ? extractTypeOnlyCycles(runtimeCycles, allCycles) : [];
+  const cycles = includeTypeCycles ? allCycles : runtimeCycles;
+
   const cycleIdByNode = new Map<string, string>();
   for (const cycle of cycles) {
     for (const nodePath of cycle.nodes) {
@@ -62,7 +243,7 @@ export function analyzeRepository(
     inDegree.set(edge.to, (inDegree.get(edge.to) ?? 0) + 1);
     const cFrom = cycleIdByNode.get(edge.from);
     const cTo = cycleIdByNode.get(edge.to);
-    if (cFrom && cTo && cFrom === cTo) {
+    if (cFrom && cTo && cFrom === cTo && (includeTypeCycles || !edge.isTypeOnly)) {
       edge.inCycle = true;
     }
   }
@@ -137,6 +318,15 @@ export function analyzeRepository(
     );
   }
 
+  const ruleViolations = evaluateArchitectureRules(nodes, edges, cycles, effectiveConfig);
+  const health = computeArchitectureHealth({
+    nodes,
+    edges,
+    cycles,
+    hotspots,
+    ruleViolations,
+  });
+
   return {
     schemaVersion: '1.0.0',
     repoName: options.repoName ?? 'repository',
@@ -150,18 +340,28 @@ export function analyzeRepository(
       totalLoc,
       totalCodeLines,
       totalInternalEdges: edges.length,
+      runtimeEdges: runtimeEdges.length,
+      typeOnlyEdges: typeOnlyEdgeCount,
       totalExternalPackages: Object.keys(externalDependencies).length,
       cycleCount: cycles.length,
+      typeOnlyCycleCount: typeOnlyCycles.length,
       filesInCycles,
+      orphanCount: health.orphanCount,
       languages,
       avgComplexity:
         nodes.length > 0
           ? Math.round((totalComplexity / nodes.length) * 100) / 100
           : 0,
+      healthScore: health.score,
+      healthGrade: health.grade,
+      ruleViolationCount: ruleViolations.length,
     },
+    health,
     nodes,
     edges,
     cycles,
+    typeOnlyCycles,
+    ruleViolations,
     hotspots,
     externalDependencies,
   };
@@ -232,11 +432,12 @@ export function formatMarkdownSummary(
   lines.push('');
   lines.push(`| Stat | Count |`);
   lines.push(`| :--- | ---: |`);
+  lines.push(`| Architecture Health | **${report.summary.healthGrade}** (${report.summary.healthScore}/100) |`);
   lines.push(`| Analyzed Modules | ${report.summary.totalFiles} |`);
   lines.push(`| Total LOC | ${report.summary.totalLoc} |`);
-  lines.push(`| Internal Edges | ${report.summary.totalInternalEdges} |`);
+  lines.push(`| Internal Edges | ${report.summary.totalInternalEdges} (${report.summary.runtimeEdges} runtime, ${report.summary.typeOnlyEdges} type-only) |`);
   lines.push(`| External Packages | ${report.summary.totalExternalPackages} |`);
-  lines.push(`| Dependency Cycles | ${report.summary.cycleCount} |`);
+  lines.push(`| Runtime Cycles | ${report.summary.cycleCount}${report.summary.typeOnlyCycleCount > 0 ? ` (+${report.summary.typeOnlyCycleCount} type-only)` : ''} |`);
   lines.push(`| Avg Complexity | ${report.summary.avgComplexity} |`);
   lines.push('');
 

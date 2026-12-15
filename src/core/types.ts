@@ -2,7 +2,11 @@ export type LanguageId = 'typescript' | 'javascript' | 'python' | 'rust' | 'go';
 
 export type SvgThemeMode = 'auto' | 'light' | 'dark';
 
+export type SvgDetailMode = 'auto' | 'clusters' | 'files';
+
 export type RiskTier = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+
+export type HealthGrade = 'A+' | 'A' | 'A-' | 'B+' | 'B' | 'C' | 'D' | 'F';
 
 export interface FileInput {
   /** POSIX relative path from repo root, e.g. "src/core/analyze.ts" */
@@ -22,8 +26,10 @@ export interface ParsedImport {
   line: number;
   /** Imported symbol names if explicitly listed */
   symbols: string[];
-  /** True for TS `import type` / `export type` */
+  /** True for TS `import type` / `export type`, inline type-only braces, or Python `if TYPE_CHECKING:` imports */
   isTypeOnly: boolean;
+  /** Optional explicit file path override (e.g. Rust `#[path = "..."] mod foo;`) */
+  modPathOverride?: string;
 }
 
 export interface ParsedFileResult {
@@ -153,11 +159,89 @@ export interface BlastRadiusReport {
   summaryLines: string[];
 }
 
+export interface ForbidRule {
+  name?: string;
+  from: string;
+  to: string;
+  reason?: string;
+}
+
+export interface AllowOnlyRule {
+  name?: string;
+  from: string;
+  allow: string[];
+  reason?: string;
+}
+
+export interface RepoXrayConfig {
+  forbid?: ForbidRule[];
+  allowOnly?: AllowOnlyRule[];
+  exclude?: string[];
+  includeTests?: boolean;
+  includeTypeCycles?: boolean;
+  maxCycles?: number;
+  maxFileComplexity?: number;
+  failOnRuleViolation?: boolean;
+}
+
+export interface RuleViolation {
+  ruleId: string;
+  kind: 'forbid' | 'allowOnly' | 'maxCycles' | 'maxFileComplexity';
+  severity: 'warning' | 'error';
+  from?: string;
+  to?: string;
+  line?: number;
+  message: string;
+}
+
+export interface ArchitectureSmell {
+  id: string;
+  severity: 'info' | 'warning' | 'error';
+  category:
+    | 'cycle'
+    | 'coupling'
+    | 'hotspot'
+    | 'bus-factor'
+    | 'orphan'
+    | 'co-change'
+    | 'complexity'
+    | 'rule';
+  message: string;
+  files: string[];
+}
+
+export interface HealthBreakdown {
+  cyclePenalty: number;
+  couplingPenalty: number;
+  hotspotRiskPenalty: number;
+  busFactorPenalty: number;
+  orphanPenalty: number;
+  coChangePenalty: number;
+}
+
+export interface ArchitectureHealth {
+  score: number;
+  grade: HealthGrade;
+  orphanCount: number;
+  orphanRatio: number;
+  maxFanIn: number;
+  maxFanOut: number;
+  hiddenCoChangeCount: number;
+  breakdown: HealthBreakdown;
+  smells: ArchitectureSmell[];
+}
+
 export interface AnalysisOptions {
   /** Optional repo display name (e.g. "EmbrainTech/repoxray") */
   repoName?: string;
   /** Include test files in dependency graph (default: true) */
   includeTests?: boolean;
+  /** Include type-only edges when computing primary cycles (default: false; runtime cycles only) */
+  includeTypeCycles?: boolean;
+  /** Glob patterns to exclude from analysis */
+  exclude?: string[];
+  /** Explicit .repoxray.json architectural rules config */
+  config?: RepoXrayConfig;
   /** Max files metadata cap notice */
   truncated?: boolean;
   /** Optional explicit reference timestamp (ms) for deterministic hotspot decay tests */
@@ -169,11 +253,18 @@ export interface RepoSummaryStats {
   totalLoc: number;
   totalCodeLines: number;
   totalInternalEdges: number;
+  runtimeEdges: number;
+  typeOnlyEdges: number;
   totalExternalPackages: number;
   cycleCount: number;
+  typeOnlyCycleCount: number;
   filesInCycles: number;
+  orphanCount: number;
   languages: Record<LanguageId, number>;
   avgComplexity: number;
+  healthScore: number;
+  healthGrade: HealthGrade;
+  ruleViolationCount: number;
 }
 
 export interface RepoXrayReport {
@@ -182,9 +273,12 @@ export interface RepoXrayReport {
   generatedAt: string;
   truncated: boolean;
   summary: RepoSummaryStats;
+  health: ArchitectureHealth;
   nodes: ModuleNode[];
   edges: DependencyEdge[];
   cycles: CycleGroup[];
+  typeOnlyCycles: CycleGroup[];
+  ruleViolations: RuleViolation[];
   hotspots: HotspotReport;
   externalDependencies: Record<string, string[]>;
 }
@@ -196,4 +290,5 @@ export interface SvgRenderOptions {
   maxVisibleNodes?: number;
   highlightPaths?: string[];
   includeHotspots?: boolean;
+  detail?: SvgDetailMode;
 }

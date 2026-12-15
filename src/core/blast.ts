@@ -63,16 +63,76 @@ export function computeBlastRadius(
     set.add(edge.from);
   }
 
+  const baseNodeByPath = new Map<string, ModuleNode>();
+  const baseGoNonTestByDir = new Map<string, string[]>();
+  const baseRevAdj = new Map<string, Set<string>>();
+  const baseHotspotByPath = new Map<string, FileHotspot>();
+  if (baseReport) {
+    for (const node of baseReport.nodes) {
+      baseNodeByPath.set(node.path, node);
+      if (node.language === 'go' && !isTestFile(node.path, 'go')) {
+        const list = baseGoNonTestByDir.get(node.directory) ?? [];
+        list.push(node.path);
+        baseGoNonTestByDir.set(node.directory, list);
+      }
+      if (node.hotspot) {
+        baseHotspotByPath.set(node.path, node.hotspot);
+      }
+    }
+    for (const h of baseReport.hotspots.hotspots) {
+      if (!baseHotspotByPath.has(h.path)) {
+        baseHotspotByPath.set(h.path, h);
+      }
+    }
+    for (const edge of baseReport.edges) {
+      let set = baseRevAdj.get(edge.to);
+      if (!set) {
+        set = new Set<string>();
+        baseRevAdj.set(edge.to, set);
+      }
+      set.add(edge.from);
+    }
+  }
+
   const visited = new Set<string>(normalizedChanged);
   const queue: Array<{ path: string; distance: number; viaPath: string[] }> = [];
+  const transitiveDependents: BlastRadiusNode[] = [];
+  const deletedChangedFiles: string[] = [];
 
   for (const cf of normalizedChanged) {
     if (nodeByPath.has(cf)) {
       queue.push({ path: cf, distance: 0, viaPath: [cf] });
+    } else if (baseNodeByPath.has(cf)) {
+      // Deleted module present in baseReport: seed reverse-BFS from its base importers & Go siblings!
+      deletedChangedFiles.push(cf);
+      const baseSeedNeighbors = new Set<string>(baseRevAdj.get(cf) ?? []);
+      const deletedBaseNode = baseNodeByPath.get(cf)!;
+      if (deletedBaseNode.language === 'go' && !isTestFile(cf, 'go')) {
+        for (const sib of baseGoNonTestByDir.get(deletedBaseNode.directory) ?? []) {
+          if (sib !== cf) baseSeedNeighbors.add(sib);
+        }
+      }
+      const sortedSeeds = Array.from(baseSeedNeighbors).sort((a, b) =>
+        a < b ? -1 : a > b ? 1 : 0,
+      );
+      for (const seedPath of sortedSeeds) {
+        if (visited.has(seedPath)) continue;
+        if (!nodeByPath.has(seedPath)) continue;
+        visited.add(seedPath);
+        const viaPath = [cf, seedPath];
+        const hotspot = hotspotByPath.get(seedPath) ?? baseHotspotByPath.get(seedPath);
+        transitiveDependents.push({
+          path: seedPath,
+          distance: 1,
+          viaPath,
+          isHotspot: (hotspot?.hotspotScore ?? 0) >= 50,
+          busFactorRisk: hotspot?.busFactorRisk ?? false,
+        });
+        queue.push({ path: seedPath, distance: 1, viaPath });
+      }
     }
   }
 
-  const transitiveDependents: BlastRadiusNode[] = [];
   let head = 0;
 
   while (head < queue.length) {
@@ -125,7 +185,9 @@ export function computeBlastRadius(
     .map((n) => n.path)
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
-  const existingChanged = normalizedChanged.filter((p) => nodeByPath.has(p));
+  const existingChanged = normalizedChanged.filter(
+    (p) => nodeByPath.has(p) || baseNodeByPath.has(p),
+  );
   const uniqueImpacted = new Set<string>([
     ...existingChanged,
     ...directDependents,
@@ -133,7 +195,7 @@ export function computeBlastRadius(
   ]);
   const totalImpactedCount = uniqueImpacted.size;
 
-  const totalFiles = report.nodes.length;
+  const totalFiles = Math.max(report.nodes.length, deletedChangedFiles.length > 0 ? report.nodes.length + deletedChangedFiles.length : 0);
   const impactedRatioPercent =
     totalFiles > 0
       ? Math.min(100, Math.round((totalImpactedCount / totalFiles) * 10000) / 100)
@@ -142,7 +204,7 @@ export function computeBlastRadius(
   const touchedHotspots: FileHotspot[] = [];
   const busFactorAlerts: FileHotspot[] = [];
   for (const p of Array.from(uniqueImpacted).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
-    const h = hotspotByPath.get(p);
+    const h = hotspotByPath.get(p) ?? baseHotspotByPath.get(p);
     if (h && h.hotspotScore > 0) {
       touchedHotspots.push(h);
     }
@@ -192,8 +254,13 @@ export function computeBlastRadius(
 
   const summaryLines: string[] = [
     `Risk Score: ${riskScore}/100 (${riskTier})`,
-    `Changed files: ${normalizedChanged.length} | Direct dependents: ${directDependents.length} | Transitive dependents: ${transitiveDependents.length} | Total impacted: ${totalImpactedCount}/${totalFiles} (${impactedRatioPercent}%)`,
+    `Changed files: ${normalizedChanged.length}${deletedChangedFiles.length > 0 ? ` (${deletedChangedFiles.length} deleted)` : ''} | Direct dependents: ${directDependents.length} | Transitive dependents: ${transitiveDependents.length} | Total impacted: ${totalImpactedCount}/${totalFiles} (${impactedRatioPercent}%)`,
   ];
+  if (deletedChangedFiles.length > 0) {
+    summaryLines.push(
+      `Deleted modules traced from base snapshot: ${deletedChangedFiles.join(', ')}`,
+    );
+  }
   if (cycleDelta) {
     summaryLines.push(
       `Cycle Delta: +${cycleDelta.added.length} added, -${cycleDelta.resolved.length} resolved, ${cycleDelta.persisting.length} persisting`,

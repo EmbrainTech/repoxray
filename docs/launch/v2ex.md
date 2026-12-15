@@ -1,37 +1,25 @@
 # V2EX 发布文案（`/go/create` 或 `/go/programmer`）
 
 ## 标题
-开源了一个零 AI、零运行时依赖的 5 语言代码库架构 X 光透视仪 `repoxray`（CLI + 自适应亮暗 README SVG + PR 爆炸半径 Action + 纯前端浏览器版）
+开源了一个零 AI、零运行时依赖的 5 语言架构 X 光透视仪 `repoxray`（实测 615ms 扫完 Hono，支持健康评级 / `.repoxray.json` 规则 / Mermaid PR 评论 / 1-click 浏览器体验）
 
 ---
 
 ## 正文
 
-平时看陌生开源项目或者 review 大 PR 的时候，经常遇到两个痛点：
-1. 用 AI 工具画架构图每次结果都不一样，还会幻觉出不存在的依赖边；
-2. 用传统静态分析工具（如 Madge / Dependency-cruiser）只支持 JS/TS，往往还要配 Graphviz 和一堆依赖。
+做了一个零 AI、`"dependencies": {}` 的纯 TypeScript 静态架构分析器 **`repoxray`**，覆盖 **TS / JS / Python / Rust / Go**，同一套核心代码同时编译给 CLI、GitHub Action 和 GitHub Pages 纯前端探索器。
 
-于是用纯 TypeScript 净室写了一个完全确定性的小工具 **`repoxray`**，特点是 **`"dependencies": {}`（零运行时依赖）**，支持 **TypeScript / JavaScript / Python / Rust / Go** 五种语言。
+### 真实开源库本地冷启动实测（`--no-tests` 生产源码，与网页端一键预设完全一致）
+- `honojs/hono`（265 TS 文件）：~615 ms，728 条边（394 运行时 / 334 纯类型），健康评级 **C (53/100)**
+- `pallets/flask`（35 Python 文件）：~610 ms，203 条边（含 30 条 `if TYPE_CHECKING:` 纯类型边）
+- `BurntSushi/ripgrep`（88 Rust 文件）：~552 ms，221 条边，支持 Rust 2024 `use<'a>`、`#[cfg(test)]` 与 `#[path]`
+- `gin-gonic/gin`（59 Go 文件）：~496 ms，20 条规范包级边，0 环，健康评级 **A (91/100)**
 
-### 核心功能
-1. **命令行一键透视（`npx repoxray`）**：
-   - 终端直接输出模块数量、语言分布、迭代式 Tarjan 强连通分量（循环依赖）和 Git 热点/单人巴士因子告警。
-   - 支持 `--fail-on-cycles` 和 `--fail-on-risk <n>` 作为 CI 门禁。
-2. **自适应 GitHub 亮/暗主题的 README SVG 架构卡**：
-   - 不依赖 Graphviz，基于缩合有向无环图（Condensation DAG）排版。
-   - 全部配色写在 `<style>` 的 `@media (prefers-color-scheme: dark)` 里，**没有 `<script>`，也没有内联 `fill`/`stroke` 属性**，能顺利通过 GitHub `camo.githubusercontent.com` 代理并在亮/暗主题间自动切换。
-3. **PR 爆炸半径 GitHub Action**：
-   - 在 PR 下自动维护一条幂等评论（`<!-- repoxray-blast-radius -->`），计算 `0–100` 确定性风险分、循环依赖增减（`+N added / -M resolved`）、传递性波及树与巴士因子警告。自带预编译 `dist-action/`，业务仓库引用零安装开销。
-4. **免安装 GitHub Pages 浏览器探索器**：
-   - 在线地址：https://embraintech.github.io/repoxray/
-   - 粘贴任意公开 `https://github.com/owner/repo` 链接，仅消耗最多 3 次 `api.github.com` 请求获取目录树和提交，然后直接走 `raw.githubusercontent.com` 并发拉源码，绕开未登录 60 次/小时的 REST API 限制。点击任意节点即可实时推演「What-if 爆炸半径」。
+### 核心能力
+1. **CLI 多格式导出**：`--svg`（横向 1120px 抗 Camo 亮/暗执行卡）、`--mermaid`、`--badge`（Shields.io JSON）、`--sarif`（SARIF 2.1.0）、`--html`（单文件离线报告）、`--no-tests`。
+2. **`.repoxray.json` 架构边界门禁**：声明 `forbid` / `allowOnly` / `maxCycles` / `maxFileComplexity`，配合 `--fail-on-cycles` / `--fail-on-rules` / `--fail-on-risk` 直接卡 CI。
+3. **可视化 PR 爆炸半径 Action**：幂等 PR 评论内嵌 GitHub 原生 Mermaid 爆炸半径图、健康评级、规则违规与隐式共变提醒。
+4. **纯前端一键体验**：https://embraintech.github.io/repoxray/ 内置 Hono / Flask / Ripgrep / Gin / repoxray 一键实景快照，支持模块聚类/文件双视图、小地图与 Shift+点击多文件 PR 爆炸模拟。
 
-### 本地试用
-```bash
-npx repoxray
-npx repoxray . --svg repoxray.svg --fail-on-cycles
-```
-
-仓库地址（MIT 协议）：https://github.com/EmbrainTech/repoxray
-
-目前只依赖原生词法状态机做静态分析（不走重型编译器 API），对于动态拼接路径的 `import()` 暂不做猜测。欢迎大家拿自己的多语言仓库或 Monorepo 测试提 Issue！
+仓库地址（MIT）：https://github.com/EmbrainTech/repoxray
+欢迎大家拿自己的多语言仓库或 Monorepo 试扫提建议！

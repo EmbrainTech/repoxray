@@ -80,7 +80,17 @@ function matchTsPaths(specifier, paths) {
     }
     if (!bestPattern)
         return [];
-    return (paths[bestPattern] ?? []).map((target) => target.includes('*') ? target.replace('*', bestWildcardValue) : target);
+    return (paths[bestPattern] ?? []).map((target) => {
+        const starPos = target.indexOf('*');
+        if (starPos < 0)
+            return target;
+        const targetPrefix = target.slice(0, starPos);
+        const targetSuffix = target.slice(starPos + 1);
+        const cleanWildcard = targetSuffix.length > 0 && bestWildcardValue.endsWith(targetSuffix)
+            ? bestWildcardValue.slice(0, bestWildcardValue.length - targetSuffix.length)
+            : bestWildcardValue;
+        return `${targetPrefix}${cleanWildcard}${targetSuffix}`;
+    });
 }
 function externalPackageNameTsJs(specifier) {
     if (specifier.startsWith('node:'))
@@ -91,7 +101,7 @@ function externalPackageNameTsJs(specifier) {
     }
     return specifier.split('/')[0] ?? specifier;
 }
-function resolveTsJsImport(fromPath, imp, configs, allFileSet) {
+function resolveTsJsImport(fromPath, imp, configs, allFileSet, tsConfigCache) {
     const spec = imp.specifier.trim();
     if (!spec)
         return { targets: [] };
@@ -105,10 +115,27 @@ function resolveTsJsImport(fromPath, imp, configs, allFileSet) {
         const resolved = probeTsJsTarget(spec, allFileSet);
         return resolved ? { targets: [resolved] } : { targets: [] };
     }
-    // Nearest tsconfig.json paths & baseUrl
+    // Package subpath `#imports` via nearest package.json
+    if (spec.startsWith('#')) {
+        const nearestPkg = findNearestInAncestors(fromPath, configs.packageJsonsByDir);
+        if (nearestPkg && Object.keys(nearestPkg.importsMap).length > 0) {
+            const importCandidates = matchTsPaths(spec, nearestPkg.importsMap);
+            for (const candidate of importCandidates) {
+                const hit = probeTsJsTarget(candidate, allFileSet);
+                if (hit)
+                    return { targets: [hit] };
+            }
+        }
+        return { targets: [] };
+    }
+    // Nearest tsconfig.json paths & baseUrl (memoized per tsconfig file)
     const nearestTs = findNearestInAncestors(fromPath, configs.tsConfigsByDir);
     if (nearestTs) {
-        const eff = resolveEffectiveTsConfig(nearestTs, configs.tsConfigsByFile);
+        let eff = tsConfigCache.get(nearestTs.filePath);
+        if (!eff) {
+            eff = resolveEffectiveTsConfig(nearestTs, configs.tsConfigsByFile);
+            tsConfigCache.set(nearestTs.filePath, eff);
+        }
         const pathCandidates = matchTsPaths(spec, eff.paths);
         for (const candidate of pathCandidates) {
             const hit = probeTsJsTarget(candidate, allFileSet);
@@ -121,9 +148,15 @@ function resolveTsJsImport(fromPath, imp, configs, allFileSet) {
                 return { targets: [hit] };
         }
     }
-    // Monorepo workspace package name match
+    // Monorepo workspace package name match (supports package.json "exports" subpaths & wildcards)
     for (const [pkgName, pkgData] of configs.workspacePackagesByName) {
         if (spec === pkgName) {
+            const exportCandidates = matchTsPaths('.', pkgData.exportsMap);
+            for (const candidate of exportCandidates) {
+                const hit = probeTsJsTarget(candidate, allFileSet);
+                if (hit)
+                    return { targets: [hit] };
+            }
             for (const entry of pkgData.entryCandidates) {
                 const hit = probeTsJsTarget(entry, allFileSet);
                 if (hit)
@@ -132,6 +165,13 @@ function resolveTsJsImport(fromPath, imp, configs, allFileSet) {
         }
         else if (spec.startsWith(`${pkgName}/`)) {
             const sub = spec.slice(pkgName.length + 1);
+            const subpathKey = `./${sub}`;
+            const exportCandidates = matchTsPaths(subpathKey, pkgData.exportsMap);
+            for (const candidate of exportCandidates) {
+                const hit = probeTsJsTarget(candidate, allFileSet);
+                if (hit)
+                    return { targets: [hit] };
+            }
             const hit = probeTsJsTarget(joinPosix(pkgData.dir || '.', sub), allFileSet);
             if (hit)
                 return { targets: [hit] };
@@ -295,11 +335,22 @@ function probeRustModule(baseDir, segs, allFileSet) {
     }
     return null;
 }
-function resolveRustImport(fromPath, imp, configs, allFileSet) {
+function resolveRustImport(fromPath, imp, configs, allFileSet, rustModOverrides) {
     const spec = imp.specifier.trim();
     if (!spec)
         return { targets: [] };
     if (imp.kind === 'mod') {
+        if (imp.modPathOverride) {
+            const fromDir = dirnamePosix(fromPath);
+            const overrideCand = normalizeRepoPath(joinPosix(fromDir === '.' ? '' : fromDir, imp.modPathOverride));
+            if (allFileSet.has(overrideCand)) {
+                return { targets: [overrideCand] };
+            }
+            const subOverride = normalizeRepoPath(joinPosix(getRustSubmoduleDir(fromPath), imp.modPathOverride));
+            if (allFileSet.has(subOverride)) {
+                return { targets: [subOverride] };
+            }
+        }
         const subDir = getRustSubmoduleDir(fromPath);
         const hit = probeRustModule(subDir, [spec], allFileSet);
         return hit ? { targets: [hit] } : { targets: [] };
@@ -312,6 +363,9 @@ function resolveRustImport(fromPath, imp, configs, allFileSet) {
     if (first === 'crate') {
         const rest = rawSegs.slice(1).filter((s) => s !== '*');
         if (rest.length > 0) {
+            const overrideHit = rustModOverrides.get(`${crateInfo.srcDir}\0${rest[0]}`);
+            if (overrideHit)
+                return { targets: [overrideHit] };
             const hit = probeRustModule(crateInfo.srcDir, rest, allFileSet);
             if (hit)
                 return { targets: [hit] };
@@ -365,16 +419,33 @@ function resolveRustImport(fromPath, imp, configs, allFileSet) {
         }
         return { targets: [] };
     }
-    // Check workspace Cargo.toml crate names (hyphen normalized to underscore)
+    // Check workspace Cargo.toml crate names ([lib] name or [package] name, hyphen normalized to underscore)
     const crateIdent = first.replace(/-/g, '_');
     for (const cargo of configs.cargoTomlsByDir.values()) {
-        if (cargo.packageName && cargo.packageName.replace(/-/g, '_') === crateIdent) {
-            const targetSrc = normalizeRepoPath(joinPosix(cargo.dir, 'src'));
+        const libIdent = cargo.libName?.replace(/-/g, '_');
+        const pkgIdent = cargo.packageName?.replace(/-/g, '_');
+        if (libIdent === crateIdent || pkgIdent === crateIdent) {
+            const customLib = cargo.libPath
+                ? normalizeRepoPath(joinPosix(cargo.dir || '.', cargo.libPath))
+                : null;
+            const customLibDir = customLib
+                ? (() => {
+                    const d = dirnamePosix(customLib);
+                    return d === '.' ? '' : d;
+                })()
+                : null;
+            const targetSrc = customLibDir ?? normalizeRepoPath(joinPosix(cargo.dir, 'src'));
             const rest = rawSegs.slice(1).filter((s) => s !== '*');
             if (rest.length > 0) {
+                const overrideHit = rustModOverrides.get(`${targetSrc}\0${rest[0]}`);
+                if (overrideHit)
+                    return { targets: [overrideHit] };
                 const hit = probeRustModule(targetSrc, rest, allFileSet);
                 if (hit)
                     return { targets: [hit] };
+            }
+            if (customLib && allFileSet.has(customLib)) {
+                return { targets: [customLib] };
             }
             for (const name of ['lib.rs', 'main.rs']) {
                 const cand = normalizeRepoPath(joinPosix(targetSrc, name));
@@ -385,41 +456,96 @@ function resolveRustImport(fromPath, imp, configs, allFileSet) {
     }
     return { targets: [], external: first };
 }
+/**
+ * Picks a single canonical primary `.go` file for a Go package directory so
+ * multi-file package imports stay O(N) instead of quadratic N x M all-pairs edges.
+ * Same-package Go sibling propagation in `blast.ts` preserves full transitive blast radius.
+ */
+function pickCanonicalGoPackageFile(pkgDir, files, fromPath) {
+    const candidates = files.filter((f) => f !== fromPath);
+    if (candidates.length === 0)
+        return null;
+    const pkgBase = pkgDir ? basenamePosix(pkgDir).toLowerCase() : '';
+    if (pkgBase) {
+        const matchingPkg = candidates.find((f) => basenamePosix(f).toLowerCase() === `${pkgBase}.go`);
+        if (matchingPkg)
+            return matchingPkg;
+    }
+    const mainFile = candidates.find((f) => basenamePosix(f).toLowerCase() === 'main.go');
+    if (mainFile)
+        return mainFile;
+    const docFile = candidates.find((f) => basenamePosix(f).toLowerCase() === 'doc.go');
+    if (docFile)
+        return docFile;
+    return candidates[0];
+}
+function resolveGoImportInMod(spec, fromPath, goMod, goNonTestByDir) {
+    // Check `replace` directives first (longest match)
+    let matchedReplaceDir = null;
+    let bestReplaceLen = -1;
+    for (const rep of goMod.replaces) {
+        if (spec === rep.oldPath || spec.startsWith(`${rep.oldPath}/`)) {
+            if (rep.oldPath.length > bestReplaceLen && rep.isLocalPath) {
+                bestReplaceLen = rep.oldPath.length;
+                const suffix = spec.slice(rep.oldPath.length).replace(/^\//, '');
+                const repBase = normalizeRepoPath(joinPosix(goMod.dir || '.', rep.newPath));
+                matchedReplaceDir = normalizeRepoPath(joinPosix(repBase, suffix));
+            }
+        }
+    }
+    if (matchedReplaceDir !== null) {
+        const files = goNonTestByDir.get(matchedReplaceDir);
+        if (files && files.length > 0) {
+            return pickCanonicalGoPackageFile(matchedReplaceDir, files, fromPath);
+        }
+    }
+    if (goMod.modulePath &&
+        (spec === goMod.modulePath || spec.startsWith(`${goMod.modulePath}/`))) {
+        const suffix = spec.slice(goMod.modulePath.length).replace(/^\//, '');
+        const pkgDir = normalizeRepoPath(joinPosix(goMod.dir || '.', suffix));
+        const files = goNonTestByDir.get(pkgDir);
+        if (files && files.length > 0) {
+            return pickCanonicalGoPackageFile(pkgDir, files, fromPath);
+        }
+    }
+    return null;
+}
 function resolveGoImport(fromPath, imp, configs, goNonTestByDir) {
     const spec = imp.specifier.trim();
     if (!spec)
         return { targets: [] };
     const goMod = findNearestInAncestors(fromPath, configs.goModsByDir);
     if (goMod) {
-        // Check `replace` directives first (longest match)
-        let matchedReplaceDir = null;
-        let bestReplaceLen = -1;
-        for (const rep of goMod.replaces) {
-            if (spec === rep.oldPath || spec.startsWith(`${rep.oldPath}/`)) {
-                if (rep.oldPath.length > bestReplaceLen && rep.isLocalPath) {
-                    bestReplaceLen = rep.oldPath.length;
-                    const suffix = spec.slice(rep.oldPath.length).replace(/^\//, '');
-                    const repBase = normalizeRepoPath(joinPosix(goMod.dir || '.', rep.newPath));
-                    matchedReplaceDir = normalizeRepoPath(joinPosix(repBase, suffix));
-                }
-            }
-        }
-        if (matchedReplaceDir !== null) {
-            const files = goNonTestByDir.get(matchedReplaceDir);
-            if (files && files.length > 0) {
-                return { targets: files.filter((f) => f !== fromPath) };
-            }
-        }
-        if (goMod.modulePath &&
-            (spec === goMod.modulePath || spec.startsWith(`${goMod.modulePath}/`))) {
-            const suffix = spec.slice(goMod.modulePath.length).replace(/^\//, '');
-            const pkgDir = normalizeRepoPath(joinPosix(goMod.dir || '.', suffix));
-            const files = goNonTestByDir.get(pkgDir);
-            if (files && files.length > 0) {
-                return { targets: files.filter((f) => f !== fromPath) };
-            }
+        const hit = resolveGoImportInMod(spec, fromPath, goMod, goNonTestByDir);
+        if (hit)
+            return { targets: [hit] };
+        // Spec matches current module but directory has no tracked Go files
+        if (goMod.modulePath && (spec === goMod.modulePath || spec.startsWith(`${goMod.modulePath}/`))) {
             return { targets: [] };
         }
+    }
+    // Check nearest `go.work` workspace replaces & `use` modules
+    const goWork = findNearestInAncestors(fromPath, configs.goWorksByDir);
+    if (goWork) {
+        const workReplaceHit = resolveGoImportInMod(spec, fromPath, { dir: goWork.dir, modulePath: '', replaces: goWork.replaces }, goNonTestByDir);
+        if (workReplaceHit)
+            return { targets: [workReplaceHit] };
+        for (const useDir of goWork.useDirs) {
+            const mod = configs.goModsByDir.get(useDir);
+            if (!mod)
+                continue;
+            const hit = resolveGoImportInMod(spec, fromPath, mod, goNonTestByDir);
+            if (hit)
+                return { targets: [hit] };
+        }
+    }
+    // Fallback across other repo go.mod modules (multi-module monorepo)
+    for (const mod of configs.goModsByDir.values()) {
+        if (mod === goMod)
+            continue;
+        const hit = resolveGoImportInMod(spec, fromPath, mod, goNonTestByDir);
+        if (hit)
+            return { targets: [hit] };
     }
     // Relative Go import fallback (rare)
     if (isRelativeSpecifier(spec)) {
@@ -427,7 +553,8 @@ function resolveGoImport(fromPath, imp, configs, goNonTestByDir) {
         const pkgDir = normalizeRepoPath(joinPosix(fromDir === '.' ? '' : fromDir, spec));
         const files = goNonTestByDir.get(pkgDir);
         if (files && files.length > 0) {
-            return { targets: files.filter((f) => f !== fromPath) };
+            const hit = pickCanonicalGoPackageFile(pkgDir, files, fromPath);
+            return hit ? { targets: [hit] } : { targets: [] };
         }
         return { targets: [] };
     }
@@ -436,6 +563,7 @@ function resolveGoImport(fromPath, imp, configs, goNonTestByDir) {
 export function resolveDependencies(parsedFiles, allRepoPaths, configs) {
     const allFileSet = new Set(allRepoPaths.map(normalizeRepoPath));
     const goNonTestByDir = new Map();
+    const rustModOverrides = new Map();
     for (const p of parsedFiles) {
         if (p.language === 'go' && !isTestFile(p.path, 'go')) {
             const d = dirnamePosix(p.path);
@@ -444,6 +572,18 @@ export function resolveDependencies(parsedFiles, allRepoPaths, configs) {
             list.push(p.path);
             goNonTestByDir.set(dir, list);
         }
+        else if (p.language === 'rust') {
+            const ownerDirRaw = dirnamePosix(p.path);
+            const ownerDir = ownerDirRaw === '.' ? '' : ownerDirRaw;
+            for (const imp of p.imports) {
+                if (imp.kind === 'mod' && imp.modPathOverride) {
+                    const cand = normalizeRepoPath(joinPosix(ownerDir || '.', imp.modPathOverride));
+                    if (allFileSet.has(cand)) {
+                        rustModOverrides.set(`${ownerDir}\0${imp.specifier}`, cand);
+                    }
+                }
+            }
+        }
     }
     for (const list of goNonTestByDir.values()) {
         list.sort();
@@ -451,6 +591,7 @@ export function resolveDependencies(parsedFiles, allRepoPaths, configs) {
     const edgeDedup = new Set();
     const edges = [];
     const externalByFile = new Map();
+    const tsConfigCache = new Map();
     for (const file of parsedFiles) {
         const externals = new Set();
         for (const imp of file.imports) {
@@ -458,13 +599,13 @@ export function resolveDependencies(parsedFiles, allRepoPaths, configs) {
             switch (file.language) {
                 case 'typescript':
                 case 'javascript':
-                    res = resolveTsJsImport(file.path, imp, configs, allFileSet);
+                    res = resolveTsJsImport(file.path, imp, configs, allFileSet, tsConfigCache);
                     break;
                 case 'python':
                     res = resolvePythonImport(file.path, imp, configs, allFileSet);
                     break;
                 case 'rust':
-                    res = resolveRustImport(file.path, imp, configs, allFileSet);
+                    res = resolveRustImport(file.path, imp, configs, allFileSet, rustModOverrides);
                     break;
                 case 'go':
                     res = resolveGoImport(file.path, imp, configs, goNonTestByDir);

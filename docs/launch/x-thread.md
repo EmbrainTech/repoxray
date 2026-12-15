@@ -1,48 +1,46 @@
 # X (Twitter) Thread
 
 ## Tweet 1 (Hook)
-I built **repoxray** — a zero-AI, zero-dependency codebase architecture X-ray for TS, JS, Python, Rust & Go.
+I built **repoxray** — a zero-AI, zero-dependency 5-language codebase X-ray (`"dependencies": {}`):
 
-- `npx repoxray` CLI + cycle/risk gates
-- Camo-safe Light/Dark README SVG cards
-- Sticky PR Blast-Radius GitHub Action
-- Zero-install GitHub Pages explorer
+- `npx repoxray` Health Grade (`A+`–`F`) + `.repoxray.json` rules
+- Landscape Camo-safe Light/Dark README SVG + Shields badge
+- Mermaid PR Blast-Radius Action + SARIF 2.1.0
+- 1-click live explorer (Hono, Flask, Ripgrep, Gin)
 
-Live demo: https://embraintech.github.io/repoxray/
+Live: https://embraintech.github.io/repoxray/
 Repo: https://github.com/EmbrainTech/repoxray
 
-🧵 Engineering details below:
+🧵 Real benchmarks below:
 
 ---
 
-## Tweet 2 (Why Zero AI & Zero Deps)
-Most repo visualizers either feed files to an LLM (hallucinated edges, different graph every run) or demand Graphviz + heavy AST dependencies.
-
-`repoxray` has `"dependencies": {}` in `package.json`.
-The exact same `src/core/` TypeScript compiles straight to NodeNext (`dist/`) AND browser `<script type="module">` (`docs/`) via `tsc`—no bundler.
-
----
-
-## Tweet 3 (Clean-room 5-language lexers)
-Naive import regexes break on comments, docstrings, and raw strings.
-`repoxray` runs a character state-machine lexer per language first:
-- TS/JS: JSONC `tsconfig.json` `paths` + NodeNext `.js` -> `.ts`
-- Python: `..` relative dots + `src/` layout + `__init__.py`
-- Rust: `'a` lifetimes vs char literals, `r#"..."#`, nested `use {a,{b,c}}`, inline `#[cfg(test)]` isolation
-- Go: `go.mod` `replace` + directory packages
+## Tweet 2 (Real OSS Benchmarks)
+Cold CLI benchmarks on real repos (`--no-tests`, Node 24, 0 deps):
+- `honojs/hono` (265 TS files): ~615ms · 394 runtime + 334 type edges · 4 runtime cycles · Health C (53/100)
+- `pallets/flask` (35 Py files): ~610ms · 30 `TYPE_CHECKING` edges cleanly separated
+- `BurntSushi/ripgrep` (88 Rust files): ~552ms · 221 edges
+- `gin-gonic/gin` (59 Go files): ~496ms · 20 canonical pkg links · 0 cycles · Health A (91/100)
 
 ---
 
-## Tweet 4 (Git Evolution × Blast Radius)
-Static fan-in alone doesn't tell you what hurts to touch.
+## Tweet 3 (Accuracy Upgrades)
+Why naive dependency graphers fail on real codebases:
+- TS inline `import { type A }` & Python `if TYPE_CHECKING:` create fake runtime cycles
+- Go multi-file packages cause quadratic $N \times M$ edge explosion
+- Fresh 1-commit files inflate min-max hotspot scores to 100
 
-`repoxray` runs iterative Tarjan SCC (no stack overflow on deep graphs) and fuses dependency reach with Git churn, co-change coupling, and single-author bus-factor (`>=80%`) into a deterministic `0–100` PR Blast-Radius Score.
+`repoxray` fixes all three deterministically.
 
 ---
 
-## Tweet 5 (Camo SVG + Rate-Limit Trick)
-Two sneaky web engineering details that made this work:
-1. GitHub's Camo proxy strips `<script>`, and inline `fill="..."` overrides CSS media queries—so our SVG uses pure `<style>` classes + `@media (prefers-color-scheme: dark)`.
-2. The browser SPA fetches files from `raw.githubusercontent.com` after ≤3 metadata/tree/commit API calls, dodging the 60 req/hr limit.
+## Tweet 4 (Visual PR Comments + Exports)
+One CLI, six native outputs:
+`--svg` (landscape Camo-safe card)
+`--mermaid` (flowchart)
+`--badge` (Shields.io JSON)
+`--sarif` (SARIF 2.1.0 Code Scanning)
+`--html` (standalone offline report)
+`--json` (full graph)
 
-MIT licensed. Feedback & PRs welcome!
+Plus sticky PR comments with embedded GitHub Mermaid blast-radius maps & hidden co-change reminders. MIT licensed!

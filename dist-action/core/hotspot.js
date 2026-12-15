@@ -2,6 +2,20 @@ import { normalizeRepoPath } from './path_posix.js';
 const MS_PER_DAY = 86_400_000;
 const DECAY_HALF_SCALE_DAYS = 30;
 const MAX_COCHANGE_FILES_PER_COMMIT = 30;
+const HOTSPOT_SATURATION_K = 18;
+/**
+ * Frequency damping ensures single-commit freshly created files are never inflated
+ * to 100.0 hotspots, while genuinely churned files (3+ commits) scale smoothly.
+ */
+function commitFrequencyDamping(commits) {
+    if (commits <= 0)
+        return 0;
+    if (commits === 1)
+        return 0.18;
+    if (commits === 2)
+        return 0.55;
+    return Math.min(1, 0.75 + (commits - 3) * 0.0833333333);
+}
 export function analyzeCommits(commits, files, nowMs) {
     if (!commits || commits.length === 0) {
         return {
@@ -69,12 +83,6 @@ export function analyzeCommits(commits, files, nowMs) {
             }
         }
     }
-    let maxWeightedRaw = 0;
-    for (const acc of accums.values()) {
-        if (acc.weightedRaw > maxWeightedRaw) {
-            maxWeightedRaw = acc.weightedRaw;
-        }
-    }
     const hotspots = [];
     for (const [path, acc] of accums) {
         let topAuthor = 'unknown';
@@ -91,8 +99,9 @@ export function analyzeCommits(commits, files, nowMs) {
         const topAuthorShare = acc.commits > 0
             ? Math.round((topAuthorCommits / acc.commits) * 10000) / 10000
             : 0;
-        const hotspotScore = maxWeightedRaw > 0
-            ? Math.min(100, Math.round((acc.weightedRaw / maxWeightedRaw) * 10000) / 100)
+        const effectiveRaw = acc.weightedRaw * commitFrequencyDamping(acc.commits);
+        const hotspotScore = effectiveRaw > 0
+            ? Math.min(100, Math.round((1 - Math.exp(-effectiveRaw / HOTSPOT_SATURATION_K)) * 10000) / 100)
             : 0;
         hotspots.push({
             path,

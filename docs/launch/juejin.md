@@ -1,76 +1,41 @@
 # 掘金技术长文发布稿
 
 ## 标题
-零 AI、零运行时依赖！我用纯 TypeScript 写了一个 5 语言代码库架构 X 光机 `repoxray`
+零 AI、零运行时依赖！实测 615ms 扫完 Hono 265 个生产模块，纯 TypeScript 打造 5 语言代码库架构 X 光机 `repoxray`
 
 ---
 
 ## 引言
 
-接手陌生大型仓库或审查高风险 PR 时，我们最想知道的往往是四个确定性问题：
-1. **模块之间到底谁依赖谁？**
-2. **代码里藏了多少循环依赖（Circular Dependencies）？**
-3. **哪些核心文件改动最频繁、甚至只靠一个人维护（Bus Factor）？**
-4. **改了这几个文件，下游会引发多大范围的「爆炸半径（Blast Radius）」？**
+接手陌生大型仓库或审查高风险 PR 时，我们最关心的往往是五个确定性问题：
+1. **模块之间真实的运行时依赖边界是什么？**
+2. **哪些是真正的运行时循环依赖，哪些只是 `import type` 或 `if TYPE_CHECKING:` 造成的纯类型假告警？**
+3. **有没有文件悄悄越界违反了架构分层约束？**
+4. **哪些高频变动文件只靠一个人维护（Bus Factor），又有哪些文件总是一起改动（隐式共变耦合）？**
+5. **改了这几个文件，下游会引发多大范围的「爆炸半径（Blast Radius）」？**
 
-市面上的方案要么只把代码拼成 Prompt 喂给大模型（每次生成的图都不一样，甚至编造模块），要么局限于 JS/TS 且依赖 Graphviz 等重型工具链。
-
-因此我基于 TypeScript 从零净室实现了 **`repoxray`** —— **`"dependencies": {}` 零运行时依赖**，支持 **TypeScript / JavaScript / Python / Rust / Go**，同一套核心引擎同时跑在 **Node CLI、GitHub Action 和 GitHub Pages 纯前端浏览器**中。
+基于纯 TypeScript 从零净室实现的 **`repoxray`**（`"dependencies": {}` 零运行时依赖）支持 **TS / JS / Python / Rust / Go**，同一套核心引擎同步运行在 **CLI、GitHub Action 和纯前端浏览器**中。
 
 - GitHub 仓库（MIT）：https://github.com/EmbrainTech/repoxray
-- 在线浏览器体验：https://embraintech.github.io/repoxray/
+- 在线浏览器体验（内置 5 个一键实景开源库预设）：https://embraintech.github.io/repoxray/
 
 ---
 
-## 技术架构与四个硬核工程细节
+## 真实开源仓库实测数据
 
-### 1. 为什么不用正则直接匹配 `import`？字符级状态机词法器设计
-
-很多轻量脚本喜欢用 `/import .* from ['"](.*)['"]/` 扫源码，但在真实工程里很快就会翻车：
-- 注释掉的代码、Python 多行 `"""..."""` 文档字符串、Go 反引号原始字符串里的伪代码会被误认为真实依赖；
-- Rust 里的嵌套块注释 `/* /* ... */ */`、原始字符串 `r#"..."#`、以及生命周期 `'a` 与字符字面量 `'a'` 极易导致解析错位；
-- 多行导入与 Rust 嵌套花括号 `use crate::{a, b::{c, d}};` 无法靠单行正则展开。
-
-`repoxray` 在 `src/core/lexer.ts` 中为 5 种语言实现了字符级状态机扫描器：先安全剥离注释与字符串字面量，再提取规范化导入语句，并沿当前文件向上查找最近的 `tsconfig.json`（支持 JSONC 注释与 `paths` 通配符）、`pyproject.toml`、`Cargo.toml` 与 `go.mod`（支持 `module` 与 `replace`），原生兼容 Monorepo。
-
-### 2. 迭代式 Tarjan SCC 与「静态结构 × Git 演化」风险评分
-
-在大型仓库里，递归版 Tarjan 算法容易触发 V8 调用栈溢出（`RangeError`）。`repoxray` 采用显式栈的迭代式 Tarjan 强连通分量（SCC）算法，并将所有环节点按字典序规范化输出，确保不同操作系统下环增量对比（`cycleDelta`）完全一致。
-
-同时，项目将静态依赖树与 Git 历史（提交频次、时间衰减、共变耦合 `co-change`、以及单人提交占比 `>= 80%` 的巴士因子风险）融合为确定性的 `0–100` 爆炸半径评分：
-- 传递性影响面（最高 45 分）
-- 触及热点分（最高 25 分）
-- 新增/触及循环依赖（最高 20 分）
-- 单人巴士因子告警（最高 10 分）
-
-### 3. 穿过 GitHub Camo 代理的亮/暗自适应 README SVG
-
-把架构图嵌在 GitHub `README.md` 里有个经典坑：GitHub 的 `camo.githubusercontent.com` 会过滤 `<script>` 与 `<foreignObject>`；而 SVG 元素上的表现属性（如 `fill="#ffffff"`）优先级高于 `<style>` 里的 CSS，导致 `@media (prefers-color-scheme: dark)` 失效。
-
-`repoxray` 的 SVG 渲染器（`src/core/svg.ts`）采用**缩合有向无环图（Condensation DAG）**确定性分层布局，**所有颜色全部通过 CSS 类与 `@media (prefers-color-scheme: dark)` 定义，元素本身零 `fill`/`stroke` 内联属性**，因此一张静态 SVG 即可在 GitHub 亮色与暗色主题下完美自适应。
-
-### 4. 纯前端 3 次 API 请求绕过 GitHub 60 req/hr 限流墙
-
-`tsconfig.browser.json` 通过 `"types": []` 隔离 Node 全局类型，将完全相同的 `src/core/` 代码编译为浏览器原生 ESM（无打包器）。
-
-在 GitHub Pages 在线版中，粘贴公开仓库链接后：
-1. 调用 1 次 `git/trees/{branch}?recursive=1` 获取完整文件树；
-2. 按并发工作池直接从 `raw.githubusercontent.com` 拉取源码文本（不消耗 REST API 配额）；
-3. 若用户填写了可选 PAT 用于私有仓库，则自动切换至 `api.github.com/repos/{owner}/{repo}/git/blobs/{sha}`，绝不向 `raw.githubusercontent.com` 发送 `Authorization` 头以防 CORS 报错。
+在本地克隆的四大主流开源仓库上使用 `--no-tests` 生产源码口径单进程冷启动实测（`Node.js v24`）：
+- **honojs/hono**（TypeScript，265 生产文件）：728 条边（394 运行时 / 334 纯类型），运行时环 4 个（10 文件）+ 4 个纯类型环，健康评级 **C (53/100)**，耗时 **~615 ms**
+- **pallets/flask**（Python，35 生产文件）：203 条边（含 30 条 `TYPE_CHECKING` 纯类型边），运行时环 2 个（13 文件）+ 1 个纯类型环，健康评级 **D (42/100)**，耗时 **~610 ms**
+- **BurntSushi/ripgrep**（Rust，88 生产文件）：221 条边，5 个环，健康评级 **D (43/100)**，耗时 **~552 ms**
+- **gin-gonic/gin**（Go，59 生产文件）：20 条规范包级边，0 环，健康评级 **A (91/100)**，耗时 **~496 ms**
 
 ---
 
-## 快速上手
+## 核心工程亮点
 
-```bash
-# 直接通过 npx 分析当前仓库
-npx repoxray
+1. **5 语言边界加固**：支持 TS 5.5 `${configDir}`、`package.json` `"exports"`/`"imports"`（`#subpath`）、Python `if TYPE_CHECKING:` 缩进块识别、Rust 2024 `use<'a>` 防误解析、`#[cfg(test)]` 同时隔离 `mod` 与 `use`、`#[path = "..."]`、`go.work` 工作区。
+2. **饱和度热点模型 + 架构健康评级（`A+`–`F`）**：采用频次阻尼 + 指数饱和曲线彻底解决 1-commit 新文件误报 100 分热点的问题，并综合运行时环、枢纽耦合、复杂热点、巴士因子、孤立率与隐式共变给出确定性健康分。
+3. **`.repoxray.json` 边界门禁 + 六合一导出**：原生支持 `forbid` / `allowOnly` / `maxCycles` / `maxFileComplexity`，一键导出横向抗 Camo SVG（`--svg`）、Mermaid（`--mermaid`）、Shields 徽章 JSON（`--badge`）、SARIF 2.1.0（`--sarif`）和离线 HTML 报告（`--html`）。
+4. **可视化 PR Action 与纯前端探索器**：PR 幂等评论内嵌 GitHub 原生 Mermaid 爆炸半径图与隐式共变提醒；网页版支持模块聚类/文件视图切换、小地图、Shift+点击多文件 PR 模拟以及一键复制 Markdown / SVG / Mermaid。
 
-# 生成自适应亮/暗 README SVG 与 JSON 报告
-npx repoxray . --svg assets/repoxray.svg --json repoxray.json
-
-# 计算 PR / 分支改动爆炸半径，并在发现循环依赖时拦截 CI
-npx repoxray . --blast-radius --base main --head HEAD --fail-on-cycles
-```
-
-欢迎各位开发者在评论区分享你用它扫自己项目或开源仓库的结果，如果觉得有帮助欢迎 Star 支持！
+欢迎试用并交流你的真实仓库扫描结果！

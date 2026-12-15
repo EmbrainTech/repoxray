@@ -1,35 +1,26 @@
-# Show HN: RepoXray – Zero-AI, zero-dependency 5-language architecture X-ray & PR blast radius
+# Show HN: RepoXray – Zero-AI, zero-dependency 5-language architecture X-ray, Health Grade & PR Mermaid blast radius
 
 **URL:** https://github.com/EmbrainTech/repoxray  
-**Live Explorer:** https://embraintech.github.io/repoxray/
+**Live Explorer (1-click real OSS presets):** https://embraintech.github.io/repoxray/
 
 ---
 
 Hi HN,
 
-I built **repoxray**, a deterministic static architecture analyzer and visualizer for TypeScript, JavaScript, Python, Rust, and Go (`npx repoxray`).
+I built **repoxray**, a deterministic static architecture analyzer, Health Grade scorer, and visualizer for TypeScript, JavaScript, Python, Rust, and Go (`npx repoxray`) with `"dependencies": {}`.
 
-Most codebase visualization tools I ran into fell into two camps: LLM-generated diagrams that hallucinate module boundaries and change on every run, or JS/TS-only dependency analyzers that require Graphviz and dozens of runtime dependencies.
+### Real OSS benchmarks (cold single-process Node 24 CLI, `--no-tests` production source)
 
-I wanted something small, deterministic, and portable enough to run identically in a CLI, a GitHub Action, and a static browser tab—with `"dependencies": {}` in `package.json`.
+- **honojs/hono** (265 TS files): 728 edges (394 runtime / 334 type-only), 4 runtime cycles (10 files) + 4 type-only cycles, Health **C (53/100)** — ~615 ms
+- **pallets/flask** (35 Python files): 203 edges (173 runtime / 30 `TYPE_CHECKING`), 2 runtime cycles (13 files) + 1 type-only, Health **D (42/100)** — ~610 ms
+- **BurntSushi/ripgrep** (88 Rust files): 221 edges, 5 runtime cycles (27 files), Health **D (43/100)** — ~552 ms
+- **gin-gonic/gin** (59 Go files): 20 canonical package links, 0 cycles, Health **A (91/100)** — ~496 ms
 
-### Key engineering choices
+### What changed after red-teaming on real repos
 
-1. **Clean-room character state-machine lexers (no tree-sitter / compiler APIs)**  
-   Regex-based import extractors break immediately on commented-out code, Python docstrings, Rust raw strings (`r#"..."#`), Rust lifetimes (`'a`) vs char literals (`'a'`), Go backticks, and nested `use crate::{a, b::{c, d}}` trees. So `src/core/lexer.ts` strips comments and strings with a per-language state machine first, then extracts imports and resolves them via nearest-ancestor `tsconfig.json` (JSONC + `paths`), `pyproject.toml`, `Cargo.toml`, and `go.mod` (`module` + `replace`).
+1. **Runtime vs Type-Only Cycle Separation:** Detecting TS `import type` / inline `import { type A }` and Python `if TYPE_CHECKING:` / `if t.TYPE_CHECKING:` blocks dropped false runtime cycle membership on Hono from 29 → 10 files and on Flask from 22 → 13 files.
+2. **Real-world Resolver Hardening:** Added `package.json` `"exports"`/`"imports"` (`#subpath`), TS 5.5 `${configDir}`, Rust 2024 `use<'a>` precise capturing guards, `#[cfg(test)]` on `use`, `#[path = "..."]`, `[lib] name`/`path`, `go.work`, and canonical Go package linking (cutting Gin's quadratic 230 edges to 31 clean package links without losing same-package blast radius).
+3. **Architecture Health Grade + `.repoxray.json` Rules + SARIF 2.1.0:** Declarative `forbid`/`allowOnly`/`maxCycles`/`maxFileComplexity` rules, Shields.io endpoint badge JSON (`--badge`), Mermaid (`--mermaid`), SARIF 2.1.0 (`--sarif`), and offline HTML (`--html`).
+4. **Visual Mermaid PR Action & 1-Click Browser Explorer:** Sticky PR comments embed a native GitHub Mermaid blast-radius map + hidden co-change reminders. The GitHub Pages SPA compiles the exact same `src/core/` via `tsc` with instant presets for Hono, Flask, Ripgrep, and Gin, Cluster ↔ File toggle, minimap, and Shift+Click multi-file PR blast simulation.
 
-2. **Iterative Tarjan SCC + Structural × Git Risk Fusion**  
-   Deep dependency chains blow the JS call stack on recursive Tarjan, so cycle detection uses an explicit stack (`src/core/graph.ts`). Static coupling is fused with Git churn, recency decay, co-change pairs, and bus-factor concentration (`commits >= 3 && topAuthorShare >= 0.8`) to score PR blast radius from `0–100`.
-
-3. **Camo-safe adaptive Light/Dark README SVG**  
-   GitHub's `camo.githubusercontent.com` strips `<script>` and `<foreignObject>`, and inline SVG `fill`/`stroke` presentation attributes override CSS `@media (prefers-color-scheme: dark)`. `repoxray` lays out a condensation DAG with pure CSS class styling inside `<style>` so a single embedded SVG adapts cleanly to both GitHub Light and Dark themes.
-
-4. **Bypassing GitHub's 60 req/hr API cap in the browser**  
-   The GitHub Pages explorer compiles the exact same `src/core/` TypeScript files to native browser ESM via `tsc`. Pasting a public GitHub URL uses at most 3 metadata/tree/commit API calls (`repo`, `git/trees/{branch}?recursive=1`, and optional recent `commits`) + concurrent `raw.githubusercontent.com` fetches—no backend server and no API key required for public repos. (When an optional PAT is provided for private repos, it switches to `git/blobs/{sha}` instead of sending `Authorization` headers to `raw.githubusercontent.com`.)
-
-### Honest limitations
-
-- Because it uses clean-room lexical state machines rather than full semantic typecheckers, computed dynamic imports (`import(variable)`), Python dynamic `importlib.import_module()`, and macro-generated Rust `mod` declarations cannot be statically resolved.
-- Go imports target directory packages rather than individual files; `repoxray` maps directory imports to all non-test `.go` files in that package and propagates same-package blast radius without creating fake intra-package cycles.
-
-I'd love feedback on edge cases in your TS/Python/Rust/Go repos—especially monorepo layouts and resolver quirks!
+Would love feedback on resolver edge cases and architecture rules in your repos!

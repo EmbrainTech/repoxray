@@ -38,8 +38,10 @@ export const SUPPORTED_CONFIG_FILENAMES = new Set([
     'tsconfig.json',
     'package.json',
     'go.mod',
+    'go.work',
     'Cargo.toml',
     'pyproject.toml',
+    '.repoxray.json',
 ]);
 export function isSupportedSourceFile(posixPath) {
     const base = posixBasename(posixPath);
