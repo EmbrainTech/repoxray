@@ -1,14 +1,14 @@
 {
   "name": "repoxray",
-  "version": "1.0.0",
-  "description": "Zero-AI deterministic multi-language codebase architecture X-ray, cycle & hotspot analyzer, adaptive README SVG card generator, PR blast-radius GitHub Action, and zero-install browser explorer.",
+  "version": "1.1.0",
+  "description": "Zero-AI, zero-dependency multi-language codebase architecture X-ray, native Stdio MCP server, cycle & hotspot analyzer, adaptive README SVG card generator, PR blast-radius GitHub Action, and browser explorer.",
   "type": "module",
   "packageManager": "pnpm@12.16.1",
   "license": "MIT",
   "author": "EmbrainTech <322642589+EmbrainTech@users.noreply.github.com>",
   "repository": {
     "type": "git",
-    "url": "https://github.com/EmbrainTech/repoxray.git"
+    "url": "git+https://github.com/EmbrainTech/repoxray.git"
   },
   "homepage": "https://embraintech.github.io/repoxray/",
   "bugs": {
@@ -22,6 +22,8 @@
     "static-analysis",
     "codebase-visualization",
     "svg",
+    "mcp",
+    "model-context-protocol",
     "github-action",
     "typescript",
     "python",
@@ -29,7 +31,7 @@
     "go"
   ],
   "bin": {
-    "repoxray": "./dist/cli.js"
+    "repoxray": "dist/cli.js"
   },
   "main": "./dist/core/index.js",
   "types": "./dist/core/index.d.ts",
@@ -50,6 +52,7 @@
     "node": ">=22.0.0"
   },
   "scripts": {
+    "prepare": "tsc -p tsconfig.json",
     "build": "pnpm run build:node && pnpm run build:action && pnpm run build:browser && pnpm run build:test",
     "build:node": "tsc -p tsconfig.json",
     "build:action": "tsc -p tsconfig.action.json",

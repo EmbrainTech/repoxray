@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 409" width="1120" height="409" role="img" aria-label="EmbrainTech/repoxray">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 509" width="1120" height="509" role="img" aria-label="EmbrainTech/repoxray">
   <defs>
     <marker id="rx-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path class="rx-arrow-normal" d="M 0 1.5 L 8.5 5 L 0 8.5 z" />
@@ -87,32 +87,35 @@
     .rx-lang-go { fill: #22d3ee; }
   
 }</style>
-  <rect class="rx-bg" x="0.5" y="0.5" width="1119" height="408" rx="12" />
+  <rect class="rx-bg" x="0.5" y="0.5" width="1119" height="508" rx="12" />
   <path class="rx-header-bg" d="M 12.5 0.5 H 1107.5 A 12 12 0 0 1 1119.5 12.5 V 66 H 0.5 V 12.5 A 12 12 0 0 1 12.5 0.5 Z" />
   <line class="rx-divider" x1="0.5" y1="66" x2="1119.5" y2="66" />
   <text class="rx-title" x="24" y="30">EmbrainTech/repoxray</text>
-  <text class="rx-subtitle" x="24" y="49">Module cluster view (7 groups / 28 files) · typescript:27 · javascript:1</text>
+  <text class="rx-subtitle" x="24" y="49">Module cluster view (8 groups / 30 files) · typescript:29 · javascript:1</text>
   <rect class="rx-pill-ok" x="1021" y="20" width="75" height="24" rx="12" />
   <text class="rx-pill-ok-text rx-mono" x="1058.5" y="35.5" text-anchor="middle">0 cycles</text>
   <rect class="rx-pill" x="938" y="20" width="75" height="24" rx="12" />
-  <text class="rx-pill-text rx-mono" x="975.5" y="35.5" text-anchor="middle">90 edges</text>
+  <text class="rx-pill-text rx-mono" x="975.5" y="35.5" text-anchor="middle">96 edges</text>
   <rect class="rx-pill" x="855" y="20" width="75" height="24" rx="12" />
-  <text class="rx-pill-text rx-mono" x="892.5" y="35.5" text-anchor="middle">28 files</text>
-  <rect class="rx-pill-ok" x="723" y="20" width="124" height="24" rx="12" />
-  <text class="rx-pill-ok-text rx-mono" x="785" y="35.5" text-anchor="middle">Health A+ · 100</text>
+  <text class="rx-pill-text rx-mono" x="892.5" y="35.5" text-anchor="middle">30 files</text>
+  <rect class="rx-pill-ok" x="730" y="20" width="117" height="24" rx="12" />
+  <text class="rx-pill-ok-text rx-mono" x="788.5" y="35.5" text-anchor="middle">Health A+ · 97</text>
   <g class="rx-lang-bar">
-    <rect class="rx-lang-ts" x="1" y="66" width="1078" height="5" />
-    <rect class="rx-lang-js" x="1079" y="66" width="40" height="5" />
+    <rect class="rx-lang-ts" x="1" y="66" width="1081" height="5" />
+    <rect class="rx-lang-js" x="1082" y="66" width="37" height="5" />
   </g>
   <g class="rx-edges">
-    <path class="rx-edge" d="M 490 149 C 490 169, 16 167, 16 222 S 612 273, 612 295" marker-end="url(#rx-arrow)" />
-    <path class="rx-edge" d="M 418 149 C 418 172, 524 172, 524 195" marker-end="url(#rx-arrow)" />
-    <path class="rx-edge" d="M 702 149 C 702 169, 1104 167, 1104 222 S 684 273, 684 295" marker-end="url(#rx-arrow)" />
-    <path class="rx-edge" d="M 630 149 C 630 172, 596 172, 596 195" marker-end="url(#rx-arrow)" />
-    <path class="rx-edge-heavy" d="M 878 149 C 878 169, 1097 167, 1097 222 S 720 273, 720 295" marker-end="url(#rx-arrow)" />
-    <path class="rx-edge" d="M 572 328 L 550 328" marker-end="url(#rx-arrow)" />
-    <path class="rx-edge-heavy" d="M 548 318 L 570 318" marker-end="url(#rx-arrow)" />
-    <path class="rx-edge-type" d="M 560 249 C 560 272, 648 272, 648 295" marker-end="url(#rx-arrow)" />
+    <path class="rx-edge" d="M 502 149 C 502 169, 16 167, 16 272 S 608.4 373, 608.4 395" marker-end="url(#rx-arrow)" />
+    <path class="rx-edge" d="M 406 149 C 406 172, 560 172, 560 195" marker-end="url(#rx-arrow)" />
+    <path class="rx-edge" d="M 454 149 C 454 169, 23 167, 23 222 S 512 273, 512 295" marker-end="url(#rx-arrow)" />
+    <path class="rx-edge" d="M 702 149 C 702 169, 1104 167, 1104 272 S 694.8 373, 694.8 395" marker-end="url(#rx-arrow)" />
+    <path class="rx-edge" d="M 630 149 C 630 169, 1097 167, 1097 222 S 608 273, 608 295" marker-end="url(#rx-arrow)" />
+    <path class="rx-edge-heavy" d="M 878 149 C 878 169, 1090 167, 1090 272 S 723.6 373, 723.6 395" marker-end="url(#rx-arrow)" />
+    <path class="rx-edge" d="M 572 428 L 550 428" marker-end="url(#rx-arrow)" />
+    <path class="rx-edge-heavy" d="M 548 418 L 570 418" marker-end="url(#rx-arrow)" />
+    <path class="rx-edge" d="M 596 249 C 596 269, 1083 267, 1083 322 S 637.2 373, 637.2 395" marker-end="url(#rx-arrow)" />
+    <path class="rx-edge" d="M 524 249 C 524 272, 560 272, 560 295" marker-end="url(#rx-arrow)" />
+    <path class="rx-edge-type" d="M 560 349 C 560 372, 666 372, 666 395" marker-end="url(#rx-arrow)" />
   </g>
   <g class="rx-nodes">
     <g>
@@ -123,11 +126,11 @@
       <text class="rx-node-sub rx-mono" x="161" y="138">1 file · 200 LOC</text>
     </g>
     <g>
-      <title>src (typescript, 1 file, 973 LOC)</title>
+      <title>src (typescript, 1 file, 1253 LOC)</title>
       <rect class="rx-node-cluster" x="360" y="97" width="188" height="52" rx="9" />
       <circle class="rx-lang-ts" cx="375" cy="117" r="4.5" />
       <text class="rx-node-title" x="386" y="121">src/</text>
-      <text class="rx-node-sub rx-mono" x="373" y="138">1 file · 973 LOC</text>
+      <text class="rx-node-sub rx-mono" x="373" y="138">1 file · 1.3k LOC</text>
     </g>
     <g>
       <title>src/action (typescript, 1 file, 867 LOC)</title>
@@ -144,36 +147,43 @@
       <text class="rx-node-sub rx-mono" x="797" y="138">3 files · 3.3k LOC</text>
     </g>
     <g>
-      <title>src/core (typescript, 14 files, 6218 LOC)</title>
-      <rect class="rx-node-cluster" x="572" y="297" width="188" height="52" rx="9" />
-      <circle class="rx-lang-ts" cx="587" cy="317" r="4.5" />
-      <text class="rx-node-title" x="598" y="321">src/core/</text>
-      <text class="rx-node-sub rx-mono" x="585" y="338">14 files · 6.2k LOC</text>
+      <title>src/core (typescript, 15 files, 6689 LOC)</title>
+      <rect class="rx-node-cluster" x="572" y="397" width="188" height="52" rx="9" />
+      <circle class="rx-lang-ts" cx="587" cy="417" r="4.5" />
+      <text class="rx-node-title" x="598" y="421">src/core/</text>
+      <text class="rx-node-sub rx-mono" x="585" y="438">15 files · 6.7k LOC</text>
     </g>
     <g>
       <title>src/core/parsers (typescript, 5 files, 1408 LOC)</title>
-      <rect class="rx-node-cluster" x="360" y="297" width="188" height="52" rx="9" />
-      <circle class="rx-lang-ts" cx="375" cy="317" r="4.5" />
-      <text class="rx-node-title" x="386" y="321">src/core/parsers/</text>
-      <text class="rx-node-sub rx-mono" x="373" y="338">5 files · 1.4k LOC</text>
+      <rect class="rx-node-cluster" x="360" y="397" width="188" height="52" rx="9" />
+      <circle class="rx-lang-ts" cx="375" cy="417" r="4.5" />
+      <text class="rx-node-title" x="386" y="421">src/core/parsers/</text>
+      <text class="rx-node-sub rx-mono" x="373" y="438">5 files · 1.4k LOC</text>
     </g>
     <g>
-      <title>src/node (typescript, 3 files, 980 LOC)</title>
+      <title>src/mcp (typescript, 1 file, 1750 LOC)</title>
       <rect class="rx-node-cluster" x="466" y="197" width="188" height="52" rx="9" />
       <circle class="rx-lang-ts" cx="481" cy="217" r="4.5" />
-      <text class="rx-node-title" x="492" y="221">src/node/</text>
-      <text class="rx-node-sub rx-mono" x="479" y="238">3 files · 980 LOC</text>
+      <text class="rx-node-title" x="492" y="221">src/mcp/</text>
+      <text class="rx-node-sub rx-mono" x="479" y="238">1 file · 1.8k LOC</text>
+    </g>
+    <g>
+      <title>src/node (typescript, 3 files, 1634 LOC)</title>
+      <rect class="rx-node-cluster" x="466" y="297" width="188" height="52" rx="9" />
+      <circle class="rx-lang-ts" cx="481" cy="317" r="4.5" />
+      <text class="rx-node-title" x="492" y="321">src/node/</text>
+      <text class="rx-node-sub rx-mono" x="479" y="338">3 files · 1.6k LOC</text>
     </g>
   </g>
-  <line class="rx-divider" x1="0.5" y1="375" x2="1119.5" y2="375" />
+  <line class="rx-divider" x1="0.5" y1="475" x2="1119.5" y2="475" />
   <g class="rx-legend">
-    <circle class="rx-lang-ts" cx="28" cy="392.5" r="3.5" /><text class="rx-legend-text" x="36" y="396">TS</text>
-    <circle class="rx-lang-js" cx="66" cy="392.5" r="3.5" /><text class="rx-legend-text" x="74" y="396">JS</text>
-    <circle class="rx-lang-py" cx="104" cy="392.5" r="3.5" /><text class="rx-legend-text" x="112" y="396">Py</text>
-    <circle class="rx-lang-rs" cx="142" cy="392.5" r="3.5" /><text class="rx-legend-text" x="150" y="396">Rust</text>
-    <circle class="rx-lang-go" cx="190" cy="392.5" r="3.5" /><text class="rx-legend-text" x="198" y="396">Go</text>
-    <line class="rx-edge-cycle" x1="234" y1="392.5" x2="254" y2="392.5" /><text class="rx-legend-text" x="260" y="396">Runtime Cycle</text>
-    <line class="rx-edge-type" x1="348" y1="392.5" x2="368" y2="392.5" /><text class="rx-legend-text" x="374" y="396">Type-Only</text>
-    <text class="rx-legend-text" x="1096" y="396" text-anchor="end">Generated by repoxray · Zero-AI Deterministic</text>
+    <circle class="rx-lang-ts" cx="28" cy="492.5" r="3.5" /><text class="rx-legend-text" x="36" y="496">TS</text>
+    <circle class="rx-lang-js" cx="66" cy="492.5" r="3.5" /><text class="rx-legend-text" x="74" y="496">JS</text>
+    <circle class="rx-lang-py" cx="104" cy="492.5" r="3.5" /><text class="rx-legend-text" x="112" y="496">Py</text>
+    <circle class="rx-lang-rs" cx="142" cy="492.5" r="3.5" /><text class="rx-legend-text" x="150" y="496">Rust</text>
+    <circle class="rx-lang-go" cx="190" cy="492.5" r="3.5" /><text class="rx-legend-text" x="198" y="496">Go</text>
+    <line class="rx-edge-cycle" x1="234" y1="492.5" x2="254" y2="492.5" /><text class="rx-legend-text" x="260" y="496">Runtime Cycle</text>
+    <line class="rx-edge-type" x1="348" y1="492.5" x2="368" y2="492.5" /><text class="rx-legend-text" x="374" y="496">Type-Only</text>
+    <text class="rx-legend-text" x="1096" y="496" text-anchor="end">Generated by repoxray · Zero-AI Deterministic</text>
   </g>
 </svg>

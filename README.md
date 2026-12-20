@@ -2,11 +2,12 @@
 
 # repoxray
 
-**Zero-AI, zero-dependency 5-language architecture X-ray: deterministic Health Grade, runtime vs type-only cycle detection, `.repoxray.json` boundary enforcement, Camo-safe landscape README SVG card, Mermaid PR blast-radius Action, SARIF 2.1.0, and 1-click live browser explorer.**
+**X-ray any codebase in under a second—zero AI, zero dependencies. Check blast radius before editing, catch real circular dependencies, enforce layer rules, and plug straight into your AI coding agent via MCP.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](package.json)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22-339933.svg)](package.json)
+[![MCP Stdio](https://img.shields.io/badge/MCP-Stdio%20JSON--RPC%202.0-111111.svg)](#mcp-server-let-ai-check-blast-radius-before-editing)
 [![Languages](https://img.shields.io/badge/languages-TS%20%7C%20JS%20%7C%20Python%20%7C%20Rust%20%7C%20Go-orange.svg)](#5-language-static-engine)
 [![Live Explorer](https://img.shields.io/badge/Live%20Explorer-1--Click%20OSS%20Presets-black.svg)](https://embraintech.github.io/repoxray/)
 
@@ -21,8 +22,126 @@
 <div align="center">
   <img src="./assets/repoxray.svg" alt="repoxray self-architecture dependency diagram (adaptive light/dark landscape SVG)" width="100%" />
   <br />
-  <sub>Generated deterministically by <code>npx repoxray . --no-tests --svg assets/repoxray.svg</code> — landscape Camo-safe SVG with Health Grade pill & stacked language bar that auto-adapts to GitHub Light/Dark mode with zero JavaScript.</sub>
+  <sub>Generated deterministically by <code>npx --yes github:EmbrainTech/repoxray . --no-tests --svg assets/repoxray.svg</code> — landscape Camo-safe SVG with Health Grade pill & stacked language bar that auto-adapts to GitHub Light/Dark mode with zero JavaScript.</sub>
 </div>
+
+---
+
+## Quick Start (Runs Today, Zero 404)
+
+Requires **Node.js `>= 22`** and zero runtime dependencies.
+
+> **Package distribution note:** `repoxray` is currently installed directly from GitHub (`github:EmbrainTech/repoxray`, compiled automatically on install via `package.json#prepare`). Once published to the npm registry (`v1.1.0+`), the shorter `npx repoxray` command will work interchangeably.
+
+### Option 1: Run Directly from GitHub via `npx`
+
+```bash
+# Colored terminal architecture summary, Health Grade, language bar, smells & hotspots
+npx --yes github:EmbrainTech/repoxray .
+
+# Generate a landscape Camo-safe README SVG card (excluding tests) + Shields badge JSON
+npx --yes github:EmbrainTech/repoxray . --no-tests --svg assets/repoxray.svg --badge assets/repoxray-badge.json
+
+# Export Mermaid diagram, SARIF 2.1.0, offline HTML report, or 0-token Graphify graph.json
+npx --yes github:EmbrainTech/repoxray . --mermaid arch.mmd --sarif repoxray.sarif --html repoxray.html --export-graphify graphify-out/graph.json
+
+# Compute PR/commit blast radius and enforce cycles, risk & .repoxray.json rules in CI
+npx --yes github:EmbrainTech/repoxray . --blast-radius --base main --head HEAD --fail-on-cycles --fail-on-rules --fail-on-risk 75
+```
+
+### Option 2: Clone & Run Locally (Fastest Offline Repeat Runs)
+
+```bash
+git clone https://github.com/EmbrainTech/repoxray.git
+cd repoxray
+npm install && npm run build:node
+
+# Run directly against any local repository
+node dist/cli.js /path/to/your-repo
+
+# Optional: link `repoxray` globally on your PATH
+npm link
+repoxray .
+```
+
+*(Once published on npm, you can also run `npx repoxray .` directly.)*
+
+---
+
+## MCP Server: Let AI Check Blast Radius Before Editing
+
+Stop letting coding agents blindly refactor high-fan-in files or sneak in circular dependencies. **`repoxray mcp`** starts a **native zero-dependency Stdio JSON-RPC 2.0 MCP server** (supports both `Content-Length` and NDJSON framing, MCP protocol versions `2025-06-18` / `2025-03-26` / `2024-11-05`, opens **zero HTTP ports**).
+
+### Exposed Deterministic Tools
+
+| Tool | What Your AI Agent Gets (100% Static Truth) |
+| :--- | :--- |
+| `repoxray_scan` | Architecture Health Grade (`A+`–`F`), `0–100` score, file & edge counts, language breakdown, top Git hotspots, co-changes, hub modules & architecture smells |
+| `repoxray_blast_radius` | Given one file or an array of files (`targets`), returns direct & transitive dependents, impacted module list, risk score (`0–100`), risk tier (`LOW`–`CRITICAL`), bus-factor alerts & optional `baseRef` cycle delta |
+| `repoxray_cycles` | Strictly separates genuine **runtime cycles** from **type-only cycles** (`import type`, inline `import { type A }`, Python `if TYPE_CHECKING:`) — zero false positives |
+| `repoxray_check_rules` | Validates `.repoxray.json` (`forbid`, `allowOnly`, `maxCycles`, `maxFileComplexity`) plus optional inline gates, returning structured violations and a deterministic `PASS` / `FAIL` verdict |
+
+> **Example prompt to your AI coding agent:**
+> *"Before refactoring `src/core/resolver.ts`, call `repoxray_blast_radius` and `repoxray_check_rules` so we know every impacted module and don't break layer boundaries."*
+
+### 1-Click MCP Client Setup
+
+All configs below run directly from GitHub with zero 404. If you ran `npm link` (or once `repoxray` is published on npm), you can shorten `"command"` / `"args"` to `"repoxray"` + `["mcp"]` (or `"npx"` + `["-y", "repoxray", "mcp"]`).
+
+#### Claude Code
+
+CLI one-liner:
+
+```bash
+claude mcp add repoxray -- npx --yes github:EmbrainTech/repoxray mcp
+```
+
+Or project-level `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "repoxray": {
+      "command": "npx",
+      "args": ["--yes", "github:EmbrainTech/repoxray", "mcp"]
+    }
+  }
+}
+```
+
+#### Codex CLI (`~/.codex/config.toml`)
+
+```toml
+[mcp_servers.repoxray]
+command = "npx"
+args = ["--yes", "github:EmbrainTech/repoxray", "mcp"]
+```
+
+#### Cursor (`.cursor/mcp.json`)
+
+```json
+{
+  "mcpServers": {
+    "repoxray": {
+      "command": "npx",
+      "args": ["--yes", "github:EmbrainTech/repoxray", "mcp"]
+    }
+  }
+}
+```
+
+#### Gemini CLI (`~/.gemini/settings.json`)
+
+```json
+{
+  "mcpServers": {
+    "repoxray": {
+      "command": "npx",
+      "args": ["--yes", "github:EmbrainTech/repoxray", "mcp"]
+    }
+  }
+}
+```
 
 ---
 
@@ -36,7 +155,7 @@ Measured locally on real cloned repositories (`Node.js v24`, single-process cold
 | [**pallets/flask**](https://embraintech.github.io/repoxray/?preset=flask) | Python | 35 | 203 (173 / 30 `TYPE_CHECKING`) | 2 cycles / 13 files (+1 type-only) | **D (42/100)** | ~610 ms |
 | [**BurntSushi/ripgrep**](https://embraintech.github.io/repoxray/?preset=ripgrep) | Rust | 88 | 221 (221 / 0) | 5 cycles / 27 files (0 type-only) | **D (43/100)** | ~552 ms |
 | [**gin-gonic/gin**](https://embraintech.github.io/repoxray/?preset=gin) | Go | 59 | 20 canonical package links | 0 cycles (0 type-only) | **A (91/100)** | ~496 ms |
-| [**EmbrainTech/repoxray**](https://embraintech.github.io/repoxray/?preset=repoxray) | TypeScript | 28 | 90 (61 / 29) | 0 cycles (0 type-only) | **A+ (100/100)** | ~565 ms |
+| [**EmbrainTech/repoxray**](https://embraintech.github.io/repoxray/?preset=repoxray) | TypeScript | 30 | 96 (65 / 31) | 0 cycles (0 type-only) | **A+ (97/100)** | ~331 ms |
 
 > **Why runtime vs type-only separation matters:** On `honojs/hono`, separating `import type` / inline `import { type Foo }` cut false-positive runtime cycle membership from 29 files down to 10 across 334 type-only edges. On `pallets/flask`, detecting `if TYPE_CHECKING:` / `if t.TYPE_CHECKING:` blocks separated 30 type-checking edges and eliminated 9 false-positive runtime cycle files. On `gin-gonic/gin`, canonical Go package linking reduced quadratic $N \times M$ package noise down to 20 clean canonical package edges while preserving full Go package cycle detection and same-package blast-radius propagation.
 
@@ -45,7 +164,7 @@ Measured locally on real cloned repositories (`Node.js v24`, single-process cold
 ## Why `repoxray`?
 
 1. **Zero AI, 100% Deterministic Truth** — Every edge, runtime cycle, Architecture Health Grade (`A+`–`F`), boundary rule violation, hotspot, and blast-radius score comes from clean-room character state-machine parsers, cross-file resolvers, iterative Tarjan SCCs, and Git history.
-2. **Zero Runtime Dependencies (`"dependencies": {}`)** — Pure TypeScript compiled straight to Node ESM, GitHub Action (`dist-action/`), and native browser ESM (`<script type="module">`) with zero `tree-sitter`, zero `d3`, zero `graphviz`, and zero `@actions/core`.
+2. **Zero Runtime Dependencies (`"dependencies": {}`)** — Pure TypeScript compiled straight to Node CLI & Stdio MCP Server (`dist/`), GitHub Action (`dist-action/`), and native browser ESM (`<script type="module">`) with zero `tree-sitter`, zero `d3`, zero `graphviz`, and zero `@actions/core`.
 3. **Architecture Health Grade + `.repoxray.json` Boundary Rules** — Deterministic `0–100` score across runtime cycles, coupling hubs, hotspot×complexity risk, bus-factor exposure, orphan ratio, and hidden co-change coupling—plus declarative `forbid`, `allowOnly`, `exclude`, `maxCycles`, and `maxFileComplexity` CI gates with **SARIF 2.1.0** output.
 4. **Camo-Safe Landscape README SVG Card** — Auto-clusters repositories with `> 16` modules into a clean `1120px` landscape executive card featuring a Health Grade pill, stacked GitHub language bar, port-spread arrows, and side-channel edge routing—pure `<style>` + `@media (prefers-color-scheme: dark)` with zero `<script>` and zero `<foreignObject>`.
 5. **Visual Mermaid PR Reviewer & Instant Browser Explorer** — Sticky PR comments embed a native GitHub Mermaid blast-radius map, Health Grade, rule violations, and hidden co-change reminders. The zero-install browser SPA supports Cluster ↔ File toggle, SVG minimap, animated cycle edges, Shift+Click multi-file PR blast simulation, and 1-click Copy MD / SVG / Mermaid / Share links.
@@ -64,27 +183,9 @@ Measured locally on real cloned repositories (`Node.js v24`, single-process cold
 
 ---
 
-## Quick Start (CLI)
+## `.repoxray.json` Architectural Boundary Rules
 
-Run directly with `npx` (requires Node.js `>= 22`, zero install needed):
-
-```bash
-# Colored terminal architecture summary, Health Grade, language bar, smells & hotspots
-npx repoxray
-
-# Generate a landscape Camo-safe README SVG card (excluding tests) + Shields badge JSON
-npx repoxray . --no-tests --svg assets/repoxray.svg --badge assets/repoxray-badge.json
-
-# Export Mermaid diagram, SARIF 2.1.0 (for GitHub Code Scanning), and offline HTML report
-npx repoxray . --mermaid arch.mmd --sarif repoxray.sarif --html repoxray.html
-
-# Compute PR/commit blast radius and enforce cycles, risk & .repoxray.json rules in CI
-npx repoxray . --blast-radius --base main --head HEAD --fail-on-cycles --fail-on-rules --fail-on-risk 75
-```
-
-### `.repoxray.json` Architectural Boundary Rules
-
-Drop a `.repoxray.json` at your repository root to enforce architectural layers deterministically in CLI, Action, and SARIF output:
+Drop a `.repoxray.json` at your repository root to enforce architectural layers deterministically in CLI, MCP (`repoxray_check_rules`), GitHub Action, and SARIF output:
 
 ```json
 {
@@ -113,17 +214,21 @@ Drop a `.repoxray.json` at your repository root to enforce architectural layers 
 
 ### CLI Reference
 
-| Flag | Description | Default |
+| Command / Flag | Description | Default |
 | :--- | :--- | :--- |
+| `repoxray mcp` | Start zero-dependency Stdio MCP Server (`--max-frame-bytes <n>`) | — |
 | `--svg [file]` | Landscape Camo-safe adaptive Light/Dark SVG card (`repoxray.svg`) | — |
 | `--json [file]` | Full JSON report (`repoxray.json`, or `-` for stdout) | — |
 | `--mermaid [file]` | Mermaid flowchart (`repoxray.mmd`, or `-` for stdout) | — |
 | `--badge [file]` | Shields.io endpoint JSON (`repoxray-badge.json`) | — |
 | `--sarif [file]` | SARIF 2.1.0 diagnostics for cycles & rule violations (`repoxray.sarif`) | — |
 | `--html [file]` | Single self-contained offline interactive HTML report (`repoxray.html`) | — |
+| `--export-graphify [file]` | Zero-token Graphify v1 `graph.json` (`graphify-out/graph.json`, or `-`) | — |
 | `--config <file>` | Explicit `.repoxray.json` boundary config (malformed config exits `2`) | auto |
 | `--no-tests` / `--include-tests` | Omit or include test files in graph & hero SVG | `true` |
 | `--include-type-cycles` | Include type-only edges in primary cycles | `false` |
+| `--include-ignored` | Scan default-ignored directories & `.gitignore` paths | `false` |
+| `--extra-ignore <pattern>` | Additional directory/glob patterns to ignore (repeatable or CSV) | — |
 | `--exclude <glob>` | Exclude matching POSIX globs (repeatable or comma-separated) | — |
 | `--detail <auto\|clusters\|files>` | SVG & Mermaid grouping detail level | `auto` |
 | `--theme <auto\|light\|dark>` | SVG color theme mode | `auto` |
@@ -162,7 +267,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npx repoxray . --no-tests --svg assets/repoxray.svg --badge assets/repoxray-badge.json
+      # Once published to npm, you can shorten this to `npx repoxray . ...`
+      - run: npx --yes github:EmbrainTech/repoxray . --no-tests --svg assets/repoxray.svg --badge assets/repoxray-badge.json
       - run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -229,9 +335,12 @@ src/
 │   ├── blast.ts           # Transitive reverse-BFS blast radius & risk scoring
 │   ├── svg.ts             # Landscape Camo-safe condensation-DAG Light/Dark SVG renderer
 │   ├── exporters.ts       # Mermaid, Shields.io Badge JSON, SARIF 2.1.0 & Standalone HTML
+│   ├── graphify_bridge.ts # 0-LLM-token Graphify v1 / NetworkX node-link exporter
 │   └── analyze.ts         # Unified analyzeRepository() pipeline
-├── node/                  # Node fs walker (.gitignore, 1MB guard) & safe execFileSync git
-├── cli.ts                 # npx repoxray CLI entrypoint (ANSI summary + NO_COLOR)
+├── node/                  # Node fs walker (.gitignore, noise/security guards) & safe execFileSync git
+├── mcp/                   # Zero-dependency Stdio JSON-RPC 2.0 MCP server (Content-Length & NDJSON)
+│   └── server.ts          # repoxray_scan, repoxray_blast_radius, repoxray_cycles, repoxray_check_rules
+├── cli.ts                 # repoxray CLI & `repoxray mcp` entrypoint (ANSI summary + NO_COLOR)
 ├── action/                # Composite GitHub Action + paginated sticky Mermaid PR commenter
 └── browser/               # Zero-bundler ESM SPA compiled via tsc -> docs/
 ```

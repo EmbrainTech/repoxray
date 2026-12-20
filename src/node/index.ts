@@ -1,20 +1,33 @@
 export {
+  CLAUDE_PATH_RE,
   DEFAULT_IGNORED_DIRS,
   DEFAULT_MAX_FILES,
   GitignoreMatcher,
   MAX_FILE_BYTES,
+  RestrictedPathError,
   SUPPORTED_CONFIG_FILENAMES,
   SUPPORTED_SOURCE_EXTENSIONS,
+  assertSafeOutputPath,
+  checkClaudePath,
+  checkRedzonePath,
   isBinaryBuffer,
+  isClaudePath,
   isDefaultIgnoredDirName,
+  isDefaultIgnoredRelativePath,
   isSupportedConfigFile,
   isSupportedRepoFile,
   isSupportedSourceFile,
+  isSymbolicLinkOrJunction,
   parseGitignore,
   toPosixRelative,
   walkRepoFiles,
 } from './fs_walker.js';
-export type { WalkRepoOptions, WalkRepoResult } from './fs_walker.js';
+export type {
+  PathGuardCheckOptions,
+  RestrictedCheckResult,
+  WalkRepoOptions,
+  WalkRepoResult,
+} from './fs_walker.js';
 
 export {
   DEFAULT_MAX_COMMITS,
@@ -34,4 +47,5 @@ export type {
   ChangedFilesResult,
   GitHistoryResult,
   GitSnapshotResult,
+  ReadRepoAtRefOptions,
 } from './git_history.js';

@@ -11,4 +11,5 @@ export * from './health.js';
 export * from './blast.js';
 export * from './svg.js';
 export * from './exporters.js';
+export * from './graphify_bridge.js';
 export * from './analyze.js';

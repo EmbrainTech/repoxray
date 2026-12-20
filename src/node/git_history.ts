@@ -2,11 +2,15 @@ import { execFileSync } from 'node:child_process';
 import * as path from 'node:path';
 import type { CommitRecord, FileInput, HotspotReport } from '../core/types.js';
 import {
+  CLAUDE_PATH_RE,
   DEFAULT_MAX_FILES,
   GitignoreMatcher,
   MAX_FILE_BYTES,
+  checkClaudePath,
+  checkRedzonePath,
   isBinaryBuffer,
   isDefaultIgnoredDirName,
+  isDefaultIgnoredRelativePath,
   isSupportedConfigFile,
   isSupportedSourceFile,
   toPosixRelative,
@@ -404,11 +408,34 @@ export function readBlobsBatch(
   return { ok: true, blobs: result };
 }
 
+export interface ReadRepoAtRefOptions {
+  includeIgnored?: boolean;
+  extraIgnore?: string[];
+}
+
 export function readRepoFilesAtRef(
   cwd: string,
   ref: string,
-  maxFiles = DEFAULT_MAX_FILES
+  maxFiles = DEFAULT_MAX_FILES,
+  options: ReadRepoAtRefOptions = {},
 ): GitSnapshotResult {
+  const absCwd = path.resolve(cwd);
+  if (checkClaudePath(absCwd).blocked) {
+    return {
+      ok: false,
+      files: [],
+      truncated: false,
+      reason: `Refusing to read git snapshot from restricted Claude path: ${cwd}`,
+    };
+  }
+  if (checkRedzonePath(absCwd).blocked) {
+    return {
+      ok: false,
+      files: [],
+      truncated: false,
+      reason: `Refusing to read git snapshot from restricted redzone path: ${cwd}`,
+    };
+  }
   if (!isGitRepository(cwd)) {
     return { ok: false, files: [], truncated: false, reason: 'Not a git repository' };
   }
@@ -448,10 +475,16 @@ export function readRepoFilesAtRef(
     a.path < b.path ? -1 : a.path > b.path ? 1 : 0
   );
 
-  // Check for root .gitignore at this ref
-  const gitignoreEntries = allEntries.filter(
-    (e) => e.path === '.gitignore' || e.path.endsWith('/.gitignore')
-  );
+  const includeIgnored = options.includeIgnored ?? false;
+  const extraIgnoreMatcher =
+    options.extraIgnore && options.extraIgnore.length > 0
+      ? new GitignoreMatcher(options.extraIgnore.join('\n'))
+      : null;
+
+  // Check for root .gitignore at this ref (skipped when includeIgnored is set)
+  const gitignoreEntries = includeIgnored
+    ? []
+    : allEntries.filter((e) => e.path === '.gitignore' || e.path.endsWith('/.gitignore'));
   const matcher = new GitignoreMatcher();
   if (gitignoreEntries.length > 0) {
     const giBlobsRes = readBlobsBatch(
@@ -480,20 +513,30 @@ export function readRepoFilesAtRef(
 
   for (const entry of allEntries) {
     const segments = entry.path.split('/');
+    // Unconditional anti-Claude hard filter across every path segment
+    if (segments.some((seg) => CLAUDE_PATH_RE.test(seg))) continue;
+
     let hasIgnoredDir = false;
     for (let i = 0; i < segments.length - 1; i++) {
-      if (isDefaultIgnoredDirName(segments[i]!)) {
+      const seg = segments[i]!;
+      if (seg.toLowerCase() === '.git') {
+        hasIgnoredDir = true;
+        break;
+      }
+      if (!includeIgnored && isDefaultIgnoredDirName(seg)) {
         hasIgnoredDir = true;
         break;
       }
     }
     if (hasIgnoredDir) continue;
+    if (!includeIgnored && isDefaultIgnoredRelativePath(entry.path, false)) continue;
 
     const isSource = isSupportedSourceFile(entry.path);
     const isConfig = !isSource && isSupportedConfigFile(entry.path);
     if (!isSource && !isConfig) continue;
 
-    if (matcher.isIgnored(entry.path, false)) continue;
+    if (extraIgnoreMatcher && extraIgnoreMatcher.isIgnored(entry.path, false)) continue;
+    if (!includeIgnored && matcher.isIgnored(entry.path, false)) continue;
     if (entry.size > MAX_FILE_BYTES) continue;
 
     if (isSource) {

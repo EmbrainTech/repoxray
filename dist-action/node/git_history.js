@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import * as path from 'node:path';
-import { DEFAULT_MAX_FILES, GitignoreMatcher, MAX_FILE_BYTES, isBinaryBuffer, isDefaultIgnoredDirName, isSupportedConfigFile, isSupportedSourceFile, toPosixRelative, } from './fs_walker.js';
+import { CLAUDE_PATH_RE, DEFAULT_MAX_FILES, GitignoreMatcher, MAX_FILE_BYTES, checkClaudePath, checkRedzonePath, isBinaryBuffer, isDefaultIgnoredDirName, isDefaultIgnoredRelativePath, isSupportedConfigFile, isSupportedSourceFile, toPosixRelative, } from './fs_walker.js';
 export const DEFAULT_MAX_COMMITS = 500;
 const GIT_TIMEOUT_MS = 30000;
 const GIT_MAX_BUFFER = 64 * 1024 * 1024;
@@ -317,7 +317,24 @@ export function readBlobsBatch(cwd, shas, chunkSize = GIT_CAT_FILE_BATCH_SIZE) {
     }
     return { ok: true, blobs: result };
 }
-export function readRepoFilesAtRef(cwd, ref, maxFiles = DEFAULT_MAX_FILES) {
+export function readRepoFilesAtRef(cwd, ref, maxFiles = DEFAULT_MAX_FILES, options = {}) {
+    const absCwd = path.resolve(cwd);
+    if (checkClaudePath(absCwd).blocked) {
+        return {
+            ok: false,
+            files: [],
+            truncated: false,
+            reason: `Refusing to read git snapshot from restricted Claude path: ${cwd}`,
+        };
+    }
+    if (checkRedzonePath(absCwd).blocked) {
+        return {
+            ok: false,
+            files: [],
+            truncated: false,
+            reason: `Refusing to read git snapshot from restricted redzone path: ${cwd}`,
+        };
+    }
     if (!isGitRepository(cwd)) {
         return { ok: false, files: [], truncated: false, reason: 'Not a git repository' };
     }
@@ -351,8 +368,14 @@ export function readRepoFilesAtRef(cwd, ref, maxFiles = DEFAULT_MAX_FILES) {
         };
     }
     const allEntries = parseLsTreeEntries(treeBuf).sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
-    // Check for root .gitignore at this ref
-    const gitignoreEntries = allEntries.filter((e) => e.path === '.gitignore' || e.path.endsWith('/.gitignore'));
+    const includeIgnored = options.includeIgnored ?? false;
+    const extraIgnoreMatcher = options.extraIgnore && options.extraIgnore.length > 0
+        ? new GitignoreMatcher(options.extraIgnore.join('\n'))
+        : null;
+    // Check for root .gitignore at this ref (skipped when includeIgnored is set)
+    const gitignoreEntries = includeIgnored
+        ? []
+        : allEntries.filter((e) => e.path === '.gitignore' || e.path.endsWith('/.gitignore'));
     const matcher = new GitignoreMatcher();
     if (gitignoreEntries.length > 0) {
         const giBlobsRes = readBlobsBatch(cwd, gitignoreEntries.map((e) => e.sha));
@@ -377,20 +400,32 @@ export function readRepoFilesAtRef(cwd, ref, maxFiles = DEFAULT_MAX_FILES) {
     let truncated = false;
     for (const entry of allEntries) {
         const segments = entry.path.split('/');
+        // Unconditional anti-Claude hard filter across every path segment
+        if (segments.some((seg) => CLAUDE_PATH_RE.test(seg)))
+            continue;
         let hasIgnoredDir = false;
         for (let i = 0; i < segments.length - 1; i++) {
-            if (isDefaultIgnoredDirName(segments[i])) {
+            const seg = segments[i];
+            if (seg.toLowerCase() === '.git') {
+                hasIgnoredDir = true;
+                break;
+            }
+            if (!includeIgnored && isDefaultIgnoredDirName(seg)) {
                 hasIgnoredDir = true;
                 break;
             }
         }
         if (hasIgnoredDir)
             continue;
+        if (!includeIgnored && isDefaultIgnoredRelativePath(entry.path, false))
+            continue;
         const isSource = isSupportedSourceFile(entry.path);
         const isConfig = !isSource && isSupportedConfigFile(entry.path);
         if (!isSource && !isConfig)
             continue;
-        if (matcher.isIgnored(entry.path, false))
+        if (extraIgnoreMatcher && extraIgnoreMatcher.isIgnored(entry.path, false))
+            continue;
+        if (!includeIgnored && matcher.isIgnored(entry.path, false))
             continue;
         if (entry.size > MAX_FILE_BYTES)
             continue;
