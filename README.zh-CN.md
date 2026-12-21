@@ -20,6 +20,14 @@
 > **一键免安装体验（0 等待、0 API 配额）：** [**打开 RepoXray Live Explorer**](https://embraintech.github.io/repoxray/) —— 一键秒开 [**honojs/hono**](https://embraintech.github.io/repoxray/?preset=hono)、[**pallets/flask**](https://embraintech.github.io/repoxray/?preset=flask)、[**BurntSushi/ripgrep**](https://embraintech.github.io/repoxray/?preset=ripgrep)、[**gin-gonic/gin**](https://embraintech.github.io/repoxray/?preset=gin) 真实开源架构快照，或粘贴任意公开 `https://github.com/owner/repo` 链接，在浏览器内自由切换「模块聚类 / 文件依赖」、查看小地图、Shift+点击多文件模拟 PR 爆炸半径，并一键复制 README Markdown / SVG / Mermaid。
 
 <div align="center">
+  <img src="./assets/demo-terminal.svg" alt="repoxray v1.1.0 终端与 MCP 爆炸半径实录动效演示" width="100%" />
+  <br />
+  <sub>真实 CLI 与 MCP 执行输出渲染的纯矢量动效演示（零 JS、GitHub 原生播放） · 下图为自动生成的自适应亮暗架构卡。</sub>
+</div>
+
+<br />
+
+<div align="center">
   <img src="./assets/repoxray.svg" alt="repoxray 自分析横向架构依赖图（自适应亮暗主题 SVG）" width="100%" />
   <br />
   <sub>由 <code>npx --yes github:EmbrainTech/repoxray . --no-tests --svg assets/repoxray.svg</code> 确定性生成 —— 横向 1120px 架构执行卡，内置健康评级胶囊与 GitHub 风格语言占比条，零 JS 自动适配亮/暗主题。</sub>

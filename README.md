@@ -20,6 +20,14 @@
 > **Try it in 1 click (zero install, zero API wait):** [**Open RepoXray Live Explorer**](https://embraintech.github.io/repoxray/) — explore real pre-computed snapshots of [**honojs/hono**](https://embraintech.github.io/repoxray/?preset=hono), [**pallets/flask**](https://embraintech.github.io/repoxray/?preset=flask), [**BurntSushi/ripgrep**](https://embraintech.github.io/repoxray/?preset=ripgrep), and [**gin-gonic/gin**](https://embraintech.github.io/repoxray/?preset=gin), or paste any public `https://github.com/owner/repo` URL to inspect modules, clusters, hotspots, and multi-file Shift+Click blast radius entirely client-side.
 
 <div align="center">
+  <img src="./assets/demo-terminal.svg" alt="repoxray v1.1.0 animated terminal demo (architecture X-ray + MCP blast radius)" width="100%" />
+  <br />
+  <sub>Pure-SVG animated terminal playback from real CLI &amp; MCP execution (zero JS, Camo-safe) · Below: auto-generated adaptive light/dark architecture card.</sub>
+</div>
+
+<br />
+
+<div align="center">
   <img src="./assets/repoxray.svg" alt="repoxray self-architecture dependency diagram (adaptive light/dark landscape SVG)" width="100%" />
   <br />
   <sub>Generated deterministically by <code>npx --yes github:EmbrainTech/repoxray . --no-tests --svg assets/repoxray.svg</code> — landscape Camo-safe SVG with Health Grade pill & stacked language bar that auto-adapts to GitHub Light/Dark mode with zero JavaScript.</sub>
